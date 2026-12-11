@@ -86,6 +86,53 @@ private Frame frame(const(Vec3)[] points, const(size_t)[] ids)
     return f;
 }
 
+// A similarity transform between two bind-pose frames. Positions use translation
+// and uniform scale. Unit normals only rotate.
+struct RigidFit
+{
+    private Frame src, dst;
+    double scale;
+
+    this(const(Vec3)[] from, const(size_t)[] fromIds,
+         const(Vec3)[] to, const(size_t)[] toIds)
+    {
+        enforce(from.length && to.length, "Both meshes need vertices");
+        enforce(fromIds.length == toIds.length && (!fromIds.length || fromIds.length == 3),
+                "Expected three source and three reference indices");
+        src = frame(from, fromIds);
+        dst = frame(to, toIds);
+        scale = dst.size / src.size;
+    }
+
+    private V rotate(V value) const
+    {
+        V rotated = [0,0,0];
+        foreach (j; 0 .. 3)
+            rotated[] += dst.axes[j][] * dot(value, src.axes[j]);
+        return rotated;
+    }
+
+    Vec3 position(Vec3 value) const
+    {
+        V delta;
+        foreach (j; 0 .. 3) delta[j] = value[j] - src.origin[j];
+        auto mapped = rotate(delta);
+        Vec3 result;
+        foreach (j; 0 .. 3)
+        {
+            result[j] = cast(float)(dst.origin[j] + mapped[j]*scale);
+            enforce(result[j].isFinite, "Fit exceeds float32 position range");
+        }
+        return result;
+    }
+
+    Vec3 normal(Vec3 value) const
+    {
+        auto n = rotate([double(value[0]), double(value[1]), double(value[2])]);
+        return [cast(float)n[0], cast(float)n[1], cast(float)n[2]];
+    }
+}
+
 // Transform in attachment-local space. The first landmark is the pivot, the
 // second fixes scale and direction, and the third fixes roll around that line.
 double fitRigid(ref Mesh mesh, const(Vec3)[] donor, const(size_t)[] ids, bool mirrorY)
@@ -102,29 +149,11 @@ double fitRigid(ref Mesh mesh, const(Vec3)[] donor, const(size_t)[] ids, bool mi
         for (size_t i = 0; i < mesh.indices.length; i += 3)
             swap(mesh.indices[i+1], mesh.indices[i+2]);
     }
-    auto src = frame(meshPositions(mesh), ids[0 .. $/2]);
-    auto dst = frame(donor, ids[$/2 .. $]);
-    double scale = dst.size / src.size;
+    auto fit = RigidFit(meshPositions(mesh), ids[0 .. $/2], donor, ids[$/2 .. $]);
     foreach (ref v; mesh.vertices)
     {
-        V delta, normal;
-        foreach (j; 0 .. 3)
-        {
-            delta[j] = v.position[j] - src.origin[j];
-            normal[j] = v.normal[j];
-        }
-        V pos = dst.origin, rotated = [0,0,0];
-        foreach (j; 0 .. 3)
-        {
-            pos[] += dst.axes[j][] * (dot(delta, src.axes[j]) * scale);
-            rotated[] += dst.axes[j][] * dot(normal, src.axes[j]);
-        }
-        foreach (j; 0 .. 3)
-        {
-            v.position[j] = cast(float)pos[j];
-            enforce(v.position[j].isFinite, "Fit exceeds float32 position range");
-            v.normal[j] = cast(float)rotated[j];
-        }
+        v.position = fit.position(v.position);
+        v.normal = fit.normal(v.normal);
     }
-    return scale;
+    return fit.scale;
 }

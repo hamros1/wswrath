@@ -1,6 +1,7 @@
 module wrath;
 
 import binaryio;
+import attachments;
 import mesh;
 import texjpg : diffusePixels, smaller;
 import std.algorithm : min, max;
@@ -28,7 +29,7 @@ private void textArray(ref ubyte[] data, size_t desc, string text)
 }
 
 // One rigid root, one skin, one batch and one file-backed diffuse texture.
-ModelFiles writeModel(Mesh mesh, string name, string texture, ushort blend)
+ModelFiles writeModel(Mesh mesh, string name, string texture, ushort blend, WeaponSockets sockets = WeaponSockets.init)
 {
     auto m = new ubyte[304];
     m[0 .. 4] = cast(Bytes)"MD20";
@@ -85,6 +86,8 @@ ModelFiles writeModel(Mesh mesh, string name, string texture, ushort blend)
         auto i = arrayBlock(m, field, 1, 2);
         if (field == 0x98) put(m, i, ushort.max);
     }
+
+    writeSockets(m, sockets);
 
     auto s = new ubyte[48];
     s[0 .. 4] = cast(Bytes)"SKIN";

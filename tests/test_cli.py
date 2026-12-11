@@ -156,6 +156,61 @@ class ExportTests(unittest.TestCase):
                 if original.is_file():
                     self.assertEqual((out/original.relative_to(self.root/stage)).read_bytes(),original.read_bytes())
 
+    def test_weapon_enchant_attachments(self):
+        (self.root/"test.m3").write_bytes(model_fixture())
+        (self.root/"color.tex").write_bytes(texture_fixture(0)[0])
+        def export(stage, *options, ok=True):
+            self.cli("weapon","test.m3","color.tex",stage,"Blade",1,2,*options,ok=ok)
+            return self.root/stage/"Item/ObjectComponents/Weapon/Blade.m2"
+
+        plain = export("plain").read_bytes()
+        self.assertEqual(struct.unpack_from("<4I",plain,0xf0),(0,0,0,0))
+        donor = bytearray(plain)
+        vertices = u32(donor,0x40)
+        for i, point in enumerate([(3,7,-4),(3,11,-4),(7,7,-4)]):
+            write_at(donor,vertices+i*48,"3f",*point)
+        records = len(donor)
+        donor.extend(bytes(80))
+        # Nonidentity lookup with missing slots. Donor pivots are in model space.
+        write_at(donor,u32(donor,0x30)+76,"3f",3,7,-4)
+        write_at(donor,records,"IHH3f",4,0,0,4,9,-5)
+        write_at(donor,records+40,"IHH3f",0,0,0,3,7,-4)
+        write_at(donor,0xf0,"4I",2,records,5,len(donor))
+        donor.extend(struct.pack("<5h",1,-1,-1,-1,0))
+        path = self.root/"donor.m2"
+        path.write_bytes(donor)
+
+        for stage, options, positions in [
+            ("bounds",[],[(4.5,0,0.5),(4,-1,1)]),
+            ("anchors",["--anchors=0,1,2,0,1,2"],[(5,-0.5,0.5),(4,0,0)])]:
+            output = export(stage,"--donor=donor.m2",*options).read_bytes()
+            n,offset,k,lookup = struct.unpack_from("<4I",output,0xf0)
+            self.assertEqual((n,k),(2,5))
+            self.assertEqual(struct.unpack_from("<5h",output,lookup),(1,-1,-1,-1,0))
+            self.assertEqual(output[vertices:vertices+3*48],plain[vertices:vertices+3*48])
+            for i, pos in enumerate(positions):
+                at = offset+i*40
+                self.assertEqual(struct.unpack_from("<IHH3f",output,at),((4,0)[i],0,0,*pos))
+                self.assertEqual(struct.unpack_from("<Hh",output,at+20),(0,-1))
+                for desc,fmt,expected in [(at+24,"I",0),(at+32,"B",1)]:
+                    self.assertEqual(u32(output,desc),1)
+                    sub = u32(output,desc+4)
+                    self.assertEqual(u32(output,sub),1)
+                    self.assertEqual(struct.unpack_from("<"+fmt,output,u32(output,sub+4))[0],expected)
+        for offset,fmt,value in [(0xf4,"I",len(donor)), (records+8,"f",float("nan")),
+                                 (records+4,"H",99), (len(donor)-2,"h",9)]:
+            bad = bytearray(donor)
+            write_at(bad,offset,fmt,value)
+            path.write_bytes(bad)
+            export("bad","--donor=donor.m2",ok=False)
+            self.assertFalse((self.root/"bad").exists())
+        path.write_bytes(plain)
+        export("bad","--donor=donor.m2",ok=False)
+        export("bad","--anchors=0,1,2,0,1,2",ok=False)
+        path.write_bytes(donor)
+        export("bad","--donor=donor.m2","--anchors=0,1,2,0,1,1",ok=False)
+        self.assertFalse((self.root/"bad").exists())
+
     def test_shoulder_fit(self):
         # The second source section maps to a triangle in the Wrath XY plane.
         source = model_fixture()

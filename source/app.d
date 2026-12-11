@@ -1,6 +1,6 @@
 module app;
 
-import armor, baking, binaryio, display, fitting, mesh, mpq, vault, wrath;
+import armor, attachments, baking, binaryio, display, fitting, mesh, mpq, vault, wrath;
 import std.algorithm : canFind, all;
 import std.ascii : isAlphaNum;
 import std.conv : to;
@@ -24,7 +24,8 @@ wswrath — WildStar to Wrath equipment tools
                                            clone a weapon appearance for NAME
   pack STAGING_DIR NEW_FILE.MPQ             package the staged client files
   weapon MODEL.m3 IMAGE.tex NEW_DIR NAME [mesh-index] [scale]
-                                           write M2, SKIN and BLP under NEW_DIR
+           [--donor=WEAPON.m2] [--anchors=S0,S1,S2,D0,D1,D2]
+                                           write M2, SKIN and BLP; donor supplies enchant sockets
   shoulder MODEL.m3 IMAGE.tex DONOR.m2 STAGING_DIR NAME [--mesh=N] [--mirror-y]
            [--anchors=S0,S1,S2,D0,D1,D2]   fit one shoulder and export M2, SKIN and BLP
   points MODEL.m3 [mesh-index] | DONOR.m2   list landmark indices and XYZ in Wrath space
@@ -60,10 +61,11 @@ void checkName(string name)
             name.all!(c => isAlphaNum(c) || c == '_' || c == '-'), "Use 1 to 64 ASCII letters, digits, underscores or hyphens");
 }
 
-void saveEquipment(string root, string component, string name, Mesh geo, Bytes tex)
+void saveEquipment(string root, string component, string name, Mesh geo, Bytes tex,
+                   WeaponSockets sockets = WeaponSockets.init)
 {
     auto texturePath = "Item\\ObjectComponents\\" ~ component ~ "\\" ~ name ~ ".blp";
-    auto model = writeModel(geo, name, texturePath, 0);
+    auto model = writeModel(geo, name, texturePath, 0, sockets);
     auto dir = buildPath(root, "Item", "ObjectComponents", component);
     mkdirRecurse(dir);
     auto stem = buildPath(dir, name);
@@ -234,6 +236,9 @@ void run(string[] args)
                                    args[5], iconName, args[6]));
         break;
     case "weapon":
+        string donorPath, anchors;
+        getopt(args, config.caseSensitive, "donor", &donorPath, "anchors", &anchors);
+        enforce(anchors is null || donorPath.length, "Weapon landmarks require --donor=WEAPON.m2");
         enforce(args.length >= 6 && args.length <= 8, help);
         auto name = args[5];
         checkName(name);
@@ -241,11 +246,15 @@ void run(string[] args)
         auto scale = args.length == 8 ? args[7].to!float : 1f;
         auto geo = readMesh(load(args[2]), selection, scale);
         auto tex = textureToBLP(load(args[3]));
+        WeaponSockets sockets;
+        if (donorPath !is null)
+            sockets = fitWeaponSockets(load(donorPath), geo, indexList(anchors));
         auto root = args[4];
         enforce(!exists(root), "Output directory already exists");
         mkdir(root);
         scope(failure) rmdirRecurse(root);
-        saveEquipment(root, "Weapon", name, geo, tex);
+        saveEquipment(root, "Weapon", name, geo, tex, sockets);
+        if (sockets.records.length) writefln("Transferred %s donor attachment points", sockets.records.length);
         break;
     default: throw new Exception(help);
     }

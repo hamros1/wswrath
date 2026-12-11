@@ -30,11 +30,25 @@ bin/wswrath display /path/to/ItemDisplayInfo.dbc 563 990001 TestBlade stage/DBFi
 bin/wswrath pack stage patch-W.MPQ
 ```
 
-The last two `weapon` arguments select the mesh and uniform scale. The model name must match in both commands. The generated DBC record uses the donor's inventory icon by default and keeps its visual effects. The model embeds the path to its own BLP. The `display` command rejects duplicate IDs, including collisions with existing custom appearances.
+The last two `weapon` arguments select the mesh and uniform scale. The model name must match in both commands. The generated DBC record inherits the donor's inventory icon and visual IDs. The weapon M2 supplies the attachment points used to position enchant effects. The model embeds the path to its own BLP. The `display` command rejects duplicate IDs, including collisions with existing custom appearances.
 
 Place the finished MPQ in a test client's `Data` directory under an available patch name that loads after the DBC it extends. Point a test weapon's server-side `item_template.displayid` at the new display ID. The server-item executable from the preceding project handles custom item entries. The MPQ supplies the artwork. Check the drawn and sheathed model, grip, scale, bag icon, and a weapon-dependent ability in game.
 
 `weapon` creates a fresh staging directory. To package several weapons, export each into its own directory, combine the `Item` trees under a common staging root, and feed the previous DBC output into each subsequent `display` invocation. Include only the final DBC in the archive. File-producing commands require fresh output filenames.
+
+## Weapon enchant glows
+
+Pass an extracted build-12340 weapon M2 to the `weapon` command when exporting an enchantable weapon. For example, the stock display 563 claymore uses `Item/ObjectComponents/Weapon/Sword_2H_Claymore_A_01.m2` and has five enchant points. Choose a donor with a similar grip and blade shape.
+
+```sh
+bin/wswrath weapon weapon.m3 diffuse.tex stage TestBlade 0 1.0 --donor=Sword_2H_Claymore_A_01.m2
+```
+
+With a donor, the exporter transfers the attachment IDs, positions and slot lookup, including gaps. It maps the donor's bounding-box center and longest dimension to those of the selected, scaled custom mesh in Wrath space. This mode assumes both blades face the same direction. The scale and grip of the custom weapon remain under the control of the regular weapon export.
+
+For different orientations or grip proportions, run `points weapon.m3 0` and `points Sword_2H_Claymore_A_01.m2`. Add `--anchors=S0,S1,S2,D0,D1,D2` to the export, replacing each placeholder with a vertex index. Choose a point at the hilt, a point at the tip, and a third off that line on the same side of each guard. Give the three custom indices first, followed by their donor counterparts. The hilt and tip control placement, direction and length. The guard point controls roll.
+
+Sockets use the donor's bind pose and follow the custom weapon's rigid root. Animated movement of individual donor sockets is outside this export. The enchant itself must have a visual and be applied to the equipped item. Rebuild the MPQ with the new M2 and check the glow with the weapon drawn in the client.
 
 ## Fit a pair of shoulders
 
