@@ -12,11 +12,12 @@ import std.string : fromStringz, join, toStringz;
 
 private ArmorWindow activeWindow;
 
-void showArmor(bool standalone,string library,string stage="",int displayId=0,int slotId=headSlot)
+void showArmor(bool standalone,string library,string stage="",int displayId=0,int slotId=headSlot,string job="")
 {
     if (activeWindow) { gtk_window_present(activeWindow.window); return; }
+    if(job.length) { import std.path : buildPath; stage=buildPath(job,"stage"); }
     activeWindow=new ArmorWindow(standalone,library,stage);
-    activeWindow.initialize(displayId,slotId);
+    activeWindow.initialize(displayId,slotId,job);
 }
 
 private Widget combo(Widget parent,string caption,const(string)[] names,int initial)
@@ -111,13 +112,41 @@ private class ArmorWindow
         add(root,label("Drag to orbit   ·   Middle drag to pan   ·   Scroll to zoom   ·   Drag the timeline to pause and inspect a pose"));
     }
 
-    void initialize(int displayId,int slotId)
+    void initialize(int displayId,int slotId,string job)
     {
         gtk_combo_box_set_active(slotBox,slotId);
         if (stage.length) gtk_widget_set_tooltip_text(stageButton,stage.toStringz);
         if (displayId) gtk_spin_button_set_value(idBox,displayId);
         try
         {
+            if(job.length)
+            {
+                import donors : weaponTypes;
+                import std.file : readText;
+                import std.path : buildPath;
+                import std.json : parseJSON;
+                import std.algorithm : any;
+                import std.exception : enforce;
+                auto manifest=parseJSON(readText(buildPath(job,"manifest.json")));
+                auto variant=manifest["variant"].str;
+                updating=true;
+                foreach(r,code;raceCodes) if(variant==code~"M" || variant==code~"F")
+                {
+                    gtk_combo_box_set_active(raceBox,cast(int)r);
+                    gtk_combo_box_set_active(sexBox,variant[2]=='F');
+                }
+                updating=false;
+                bool equipped;
+                foreach(piece;manifest["pieces"].array)
+                {
+                    auto slot=piece["slot"].str;
+                    if(weaponTypes.any!(t=>t.name==slot)) continue;
+                    auto index=armorSlot(slot);
+                    if(!looks[index]) looks[index]=new ItemLook(stage,piece["display"].integer.to!uint);
+                    equipped=true;
+                }
+                enforce(equipped,"This port contains weapons only. Open the staged weapon M2 in the weapon viewer.");
+            }
             if (displayId) looks[slotId]=new ItemLook(stage,displayId);
             reload(library,looks,true);
         }

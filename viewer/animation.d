@@ -35,6 +35,24 @@ struct Affine
         return q;
     }
 
+    Affine inverse() const
+    {
+        Affine a;
+        foreach(i;0..3) foreach(j;0..3)
+        {
+            auto r=(j+1)%3, s=(j+2)%3, u=(i+1)%3, v=(i+2)%3;
+            a.m[i][j]=m[r][u]*m[s][v]-m[r][v]*m[s][u];
+        }
+        float det=m[0][0]*a.m[0][0]+m[0][1]*a.m[1][0]+m[0][2]*a.m[2][0];
+        enforce(det.isFinite && abs(det)>1e-8f,"Degenerate attachment transform");
+        foreach(i;0..3)
+        {
+            a.m[i][0..3] /= det;
+            a.m[i][3]=-(a.m[i][0]*m[0][3]+a.m[i][1]*m[1][3]+a.m[i][2]*m[2][3]);
+        }
+        return a;
+    }
+
     Affine compose(ref const Affine child) const
     {
         Affine a;

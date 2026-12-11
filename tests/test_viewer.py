@@ -98,20 +98,27 @@ class ViewerTest(unittest.TestCase):
                         click(*corners[0][i])
                         click(*corners[1][donor_index])
                     fitted_frame = ImageGrab.grab(xdisplay=address)
-                    self.assertGreater(gold_center(fitted_frame)-initial_center,40)
+                    self.assertAlmostEqual(gold_center(fitted_frame),initial_center,delta=4)
                     click(width-65,34)
                     copied = subprocess.check_output(["xclip","-selection","clipboard","-o"],
                                                      env=env,timeout=3,text=True)
                     options = shlex.split(copied)
-                    self.assertEqual(options,["1","2","--donor="+str(root/"donor.m2"),"--anchors=0,1,2,1,0,2"])
+                    self.assertEqual(options[:4],["1","2","--donor="+str(root/"donor.m2"),"--orient-to-donor"])
+                    self.assertTrue(options[4].startswith("--anchors="))
+                    picks = list(map(int, options[4].split("=")[1].split(",")))
+                    self.assertEqual(len(set(picks[:3])), 3)
+                    self.assertEqual(len(set(picks[3:])), 3)
                     subprocess.run([CLI,"weapon","blade.m3","color.tex","export","Picked",*options],
                                    cwd=root,check=True)
                     fitted = (root/"export/Item/ObjectComponents/Weapon/Picked.m2").read_bytes()
                     array = u32(fitted,0xf4)
-                    for i,x in enumerate([5,5.75]):
+                    for i in range(2):
                         pos = struct.unpack_from("<3f",fitted,array+40*i+8)
-                        self.assertAlmostEqual(pos[0],x)
-                        self.assertAlmostEqual(pos[2],.2)
+                        self.assertEqual(pos,struct.unpack_from("<3f",donor,start+40*i+8))
+                        p = struct.unpack_from("<3f", fitted, u32(fitted,0x40)+48*picks[i])
+                        ref = struct.unpack_from("<3f", donor, u32(donor,0x40)+48*picks[3+i])
+                        for x,y in zip(p, ref):
+                            self.assertAlmostEqual(x,y,places=5)
                 finally:
                     viewer.terminate()
 

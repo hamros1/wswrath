@@ -2,6 +2,20 @@
 
 A D command-line toolkit for fitting WildStar equipment and baking armor textures for WoW 3.3.5a (build 12340). The executable reads WildStar PACK indexes and archives, exports M2, SKIN and BLP2 files, adds an equipment display to a copy of the active client DBC, and packages a staging directory as MPQ v0.
 
+## Screenshots
+
+**Equip a set.** Heavy 005 on a male Tauren in the WildStar item browser. Click another piece to swap that slot, or change race to check the fit.
+
+![WildStar item browser showing the six-piece Heavy 005 outfit on a Tauren](docs/screenshots/heavy-005-tauren.png)
+
+**Fit a weapon.** The Fleetblade and its Wrath donor appear side by side. Pick the hilt, tip and guard on each to align the models and inspect the donor’s enchant attachment points.
+
+![Weapon fitting view showing the Fleetblade and its Wrath donor with attachment markers](docs/screenshots/fleetblade-fitting.png)
+
+**Inspect an export.** The armor viewer shows the staged outfit on a human character. Use the motion controls and intersection highlighting to inspect the fit.
+
+![Armor preview with an exported outfit equipped and the animation timeline below the character](docs/screenshots/exported-armor.png)
+
 ## Build and inspect
 
 Build on 64-bit Linux with DMD, DUB and zlib development files. Install xz-utils to read LZMA archive members. Building the project uses the D standard library and system zlib.
@@ -24,11 +38,43 @@ dub build --config=viewer --build=release
 bin/wswrath-viewer --items /path/to/WildStar/Patch
 ```
 
-Search by item name, numeric WildStar item ID, type such as `greatsword`, or appearance name. Select a result to orbit and zoom its source model. The variant menu lists available models, including left and right pieces and race-specific armor. **With 3D models** filters the list to items with resolved model files. Clear it to browse the full item table, including texture-only appearances and consumables.
+The browser opens by default. Search by name, item ID, type, or appearance. To open a specific item, run `bin/wswrath-viewer --items --search=22593`. **Category** filters equipment by family. The **Archive /** categories list M3 files by asset folder, including characters, creatures, props and effects. Some archive models use geometry or materials outside the previewer's supported formats.
 
-The browser joins the local `Item2`, `Item2Type`, `ItemDisplay` and `ItemDisplaySourceEntry` tables. English names come from the optional `ClientDataEN.index` and `ClientDataEN.archive` pair. With only the main archive pair it uses appearance names or item IDs. The source preview shows the M3 bind pose with its resolved color texture when available. Animated effects, dyes and character skin layers need their own material handling.
+**Unique looks** groups item records that share model, material and color bindings. The count on a row shows how many matching items use that look. Turn it off to list every matching item ID. Searches run before grouping, so an exact item ID still works. **Armor set** lists groups containing modeled armor in the current search and category. The number beside a set counts distinct looks. **Show matching set** opens the selected piece’s group and clears the search. The catalog reads starting outfits, named sets and visual colorways from the local data.
 
-**All meshes** shows the sections together. Choose a mesh to inspect or fit that section. **Open in fitting viewer** passes the selected mesh and texture to a new fitting window. From **All meshes** it opens the section with the most triangles. **Copy source paths** copies the cached M3 and available TEX paths for use in the CLI exporter. To check a converted item on a WoW character, equip its staged Wrath display ID in **Armor preview**.
+Choose an **Armor set** and click **Equip set** to wear it on the WoW character directly in the browser. You can also select a single armor piece and click **Equip set** to load its matching set. When several pieces share a slot, the selected piece takes priority. Browse to another set or search for an item, then single-click a piece to replace that slot. Changing the filters or page keeps the current outfit equipped. Hover over the equipped-piece list for the full names. Switch race or model to refit the outfit, choose a motion and click **Play** to inspect it, or use **Back to item** for individual fitting.
+
+**Fit to WoW** starts enabled. The browser selects a stock Wrath donor using the destination slot, weapon subclass or armor material. For rigid equipment it compares model proportions. Weapons require mapped enchant attachments, shoulders require both sides, and helmets require a model for the chosen race and sex. Claws default to daggers for the rogue workflow. Change the type to **Fist weapon** for a fist port. Use **Open M2…** or pick hilt, tip and guard to refine a weapon. **Copy donor** gives the stock item ID, display ID and any extracted model paths. The viewer reads stock MPQs with StormLib (libstorm9 on Debian). **Wrath Data…** selects the client directory when auto-detection needs a path.
+
+Choose a race and sex to load a corresponding source armor variant when available. Boot and trouser fits use separate cross-sections for each leg. Gloves and sleeves use the character’s arm span and posture. For baked armor, **Focus item** frames the piece on the character and **Show fitted mesh** overlays the source silhouette. Size and lift adjust the fit. **Copy fitted bake inputs** preserves these adjustments. The browser samples the original material into a 1024 × 1024 body atlas when previewing projected garments. Staged previews use the exported Wrath component textures. The Heavy 005 tauren helmet and pauldrons have race-specific fits checked against the animated muzzle, hump and arms. Melee swings can still bring the forearm across the armor. The staged **Armor preview** window plays character animations. Prepare the character library with `--prepare-characters` as described below.
+
+The dye channel selector uses armor dye masks and the game's color ramp. **Normals** toggles surface lighting. Supported SkinFX mask and gradient pairs get an approximate pulsing emission on their assigned mesh. Source skin layers, arbitrary shaders and particle systems have different rendering requirements.
+
+**Copy source paths** copies the selected material's M3, color TEX and available normal or glow arguments for the CLI. With **All meshes** selected it uses the largest section for a single-mesh export. **Copy fitted bake inputs** copies the fitted geometry, dyed color, target character and options for `armor-bake`. Place these after the region name and add the output directory and texture name. In the combined garment view the bake uses the sections sharing its armor atlas.
+
+Wrath can display the baked dye color and fixed lighting detail from `--normal=MAP.tex`. A rigid equipment export can use `--glow=GLOW.tex` to write a second M2 material with looping opacity. Painted body slots use static textures. Each additional in-game dye colorway needs its own appearance.
+
+## Batch port a set and weapons
+
+Select an armor set or individual weapon and click **Copy port command**. Paste it into a terminal from a directory where you want the output. A selected set exports its distinct armor looks. You can add weapons by their WildStar item IDs to package everything together. The same command works headlessly.
+
+```sh
+bin/wswrath-viewer port --set='Heavy 005' --item=28188 --variant=HuM \
+  --all-variants --out=heavy-fleetblade
+```
+
+Open the exported outfit with `bin/wswrath-viewer --armor --port=heavy-fleetblade`. The preview equips the first exported appearance for each armor slot. Choose a race, select a motion and enable **Highlight intersections** to inspect contact on the moving model.
+
+The example stages the Heavy 005 armor and the Fleetblade. An item-only job can use `--type=Dagger` or another weapon type. A copied single-weapon command preserves the fitted mesh section and any completed landmark fit. Batch armor uses the original item dye preset and automatic fit. For a manually adjusted armor piece use **Copy fitted bake inputs**.
+
+The default job targets the selected race and sex. Add `--all-variants` for all 20 playable Wrath helmet suffixes and both sexes’ body textures. Wrath shares a body texture across races of the same sex, so `--variant` determines which race supplies the projection for those textures. Projected boots and gloves follow the WoW geoset silhouette. Helmets and weapons combine sections sharing their primary material. Shoulders and helmets fit to the target body before conversion to attachment-local coordinates. The manifest lists the selected sections so multi-material pieces can be reviewed. Each piece uses its source icon when the archive has a matching standalone square texture. Other pieces inherit the donor icon.
+
+The new output directory contains the following files.
+
+- `manifest.json` records source items and models, WoW item and display IDs, donors, variants, regions and mesh sections.
+- `stage/` contains the models, skins, textures and both DBCs. Use the staged armor preview to inspect the exported results on a moving character.
+- `wswrath-port.MPQ` packages the staging tree. The base DBCs come from the selected client, including root custom patch archives. Supply `--base-dbc=DIR` to build on a specific pair of active DBCs.
+- `realm.sql` is a dMaNGOS world-database script for review. It clones the stock donor’s gameplay stats and requirements into each new item. Choose free ID ranges with `--first-item` and `--first-display`. Apply the reviewed DBCs and SQL together when deploying, and ensure the new client assets and DBCs have priority over earlier custom patches. Export only writes the output and local donor cache.
 
 ## Weapon fitting viewer
 
@@ -42,8 +88,8 @@ bin/wswrath-viewer
 
 Open the custom weapon in the left pane and the donor in the right pane. Use extracted files. The left pane accepts a WildStar M3 or an exported Wrath M2. Each M2 requires its matching `00.skin` alongside it. The donor also needs mapped enchant attachment points. The mesh selector uses the same zero-based M3 section indices as the CLI. Choose **Texture…** to preview a diffuse TEX or BGRA/BC1/BC2/BC3 BLP2. For a staged M2, the viewer automatically reads its same-name BLP when present. Geometry without a texture uses shaded color.
 
-1. Click the hilt on each weapon, then the tip, then a point on the same side of each guard. The white ring highlights the nearest corner of the visible triangle under the pointer. Right-drag to orbit, middle-drag to pan, and scroll to zoom each view independently.
-2. Watch the numbered gold markers. The right pane shows the donor's original enchant slots. The left starts with a bounds fit and switches to the landmark fit after all six picks. Enable **Donor overlay** to draw the fitted donor wireframe on the custom weapon. Select any landmark button to change that pair. An invalid fit gives a message so you can correct it.
+1. Click the hilt on each weapon, then the tip, then a point on the same side of each guard. The white ring highlights the nearest corner of the visible triangle under the pointer. Right-drag to orbit, middle-drag to pan, and scroll to zoom. Both panes share the camera while a fit is active.
+2. Watch the numbered gold markers. The right pane shows the donor's original enchant slots. The left rotates the whole selected weapon into the donor’s frame and displays the enchant points there. **Flip tip** reverses the weapon and **Flip face** rolls it 180 degrees. A completed landmark fit overrides those automatic axes. Enable **Donor overlay** to compare the two silhouettes in the same frame. Select any landmark button to change that pair. An invalid fit gives a message so you can correct it.
 3. Click **Copy CLI fit** and paste the arguments after the model name in `wswrath weapon MODEL.m3 IMAGE.tex NEW_DIR NAME`. For an M3, the copied arguments include the selected section and scale. For a staged M2, use the original M3 section and scale from that export, then append the copied donor and anchor options.
 
 You can also open a pair directly, specify a texture, or restore a set of picks with `--anchors=S0,S1,S2,D0,D1,D2`.
@@ -100,7 +146,7 @@ Pass an extracted build-12340 weapon M2 to the `weapon` command when exporting a
 bin/wswrath weapon weapon.m3 diffuse.tex stage TestBlade 0 1.0 --donor=Sword_2H_Claymore_A_01.m2
 ```
 
-With a donor, the exporter transfers the attachment IDs, positions and slot lookup, including gaps. It maps the donor's bounding-box center and longest dimension to those of the selected, scaled custom mesh in Wrath space. This mode assumes both blades face the same direction. The scale and grip of the custom weapon remain under the control of the regular weapon export.
+With a donor, the exporter aligns the custom mesh’s long axis and blade face to the donor, scales it to donor length and transfers the original bind-space enchant positions, IDs and lookup slots. Use `--flip-tip` or `--flip-face` to change the automatic orientation, or provide three landmarks per weapon. For a model already fitted by hand, `--sockets-only` keeps its geometry and maps the donor sockets onto it. An export without a donor uses the original converted mesh.
 
 For different orientations or grip proportions, run `points weapon.m3 0` and `points Sword_2H_Claymore_A_01.m2`. Add `--anchors=S0,S1,S2,D0,D1,D2` to the export, replacing each placeholder with a vertex index. Choose a point at the hilt, a point at the tip, and a third off that line on the same side of each guard. Give the three custom indices first, followed by their donor counterparts. The hilt and tip control placement, direction and length. The guard point controls roll.
 

@@ -88,6 +88,26 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(result.returncode == 0, ok, result.stderr)
         return result.stdout
 
+    def test_rigid_material_export(self):
+        (self.root/"test.m3").write_bytes(model_fixture(True))
+        (self.root/"source.tex").write_bytes(texture_fixture(0)[0])
+        self.cli("weapon", "test.m3", "source.tex", "stage", "Glow", "1",
+                 "--glow=source.tex", "--normal=source.tex")
+        assets = self.root/"stage/Item/ObjectComponents/Weapon"
+        m = (assets/"Glow.m2").read_bytes()
+        skin = (assets/"Glow00.skin").read_bytes()
+        def u32(data, offset):
+            return struct.unpack_from("<I", data, offset)[0]
+        self.assertEqual(u32(m, u32(m, 0x18)), 2400)
+        self.assertEqual(u32(m, 0x50), 2)
+        self.assertEqual(u32(skin, 36), 2)
+        weight = u32(m, 0x5c) + 20
+        self.assertEqual(struct.unpack_from("<HH", m, weight), (1, 0))
+        values = u32(m, weight + 16)
+        self.assertEqual(u32(m, values), 3)
+        self.assertEqual(struct.unpack_from("<3H", m, u32(m, values + 4)), (8192, 24575, 8192))
+        self.assertTrue((assets/"Glow_Glow.blp").is_file())
+
     def test_pipeline(self):
         for packed in (True,False):
             (self.root/"test.m3").write_bytes(model_fixture(packed))
@@ -183,7 +203,7 @@ class ExportTests(unittest.TestCase):
         for stage, options, positions in [
             ("bounds",[],[(4.5,0,0.5),(4,-1,1)]),
             ("anchors",["--anchors=0,1,2,0,1,2"],[(5,-0.5,0.5),(4,0,0)])]:
-            output = export(stage,"--donor=donor.m2",*options).read_bytes()
+            output = export(stage,"--donor=donor.m2","--sockets-only",*options).read_bytes()
             n,offset,k,lookup = struct.unpack_from("<4I",output,0xf0)
             self.assertEqual((n,k),(2,5))
             self.assertEqual(struct.unpack_from("<5h",output,lookup),(1,-1,-1,-1,0))
@@ -197,6 +217,23 @@ class ExportTests(unittest.TestCase):
                     sub = u32(output,desc+4)
                     self.assertEqual(u32(output,sub),1)
                     self.assertEqual(struct.unpack_from("<"+fmt,output,u32(output,sub+4))[0],expected)
+        # Rotate a mesh into a different donor basis. Enchant points stay in
+        # the same attachment-local space as the exported vertices.
+        rotated = bytearray(donor)
+        for i in range(3):
+            x,y,z = struct.unpack_from("<3f",plain,vertices+48*i)
+            write_at(rotated,vertices+48*i,"3f",2*y,2*z,2*x)
+        path.write_bytes(rotated)
+        output = export("oriented","--donor=donor.m2").read_bytes()
+        for i in range(3):
+            p = struct.unpack_from("<3f",output,vertices+48*i)
+            expected = struct.unpack_from("<3f",rotated,vertices+48*i)
+            for x,y in zip(p,expected):
+                self.assertAlmostEqual(x,y,places=5)
+        for i in range(2):
+            self.assertEqual(struct.unpack_from("<3f", output,u32(output,0xf4)+40*i+8),
+                             struct.unpack_from("<3f", rotated,records+40*i+8))
+        path.write_bytes(donor)
         for offset,fmt,value in [(0xf4,"I",len(donor)), (records+8,"f",float("nan")),
                                  (records+4,"H",99), (len(donor)-2,"h",9)]:
             bad = bytearray(donor)

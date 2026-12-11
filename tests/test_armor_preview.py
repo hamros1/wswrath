@@ -42,4 +42,7 @@ class ArmorPreviewTest(unittest.TestCase):
             export("armor-display", "chest", "base.dbc", "40", "41", "Coat", "coat.dbc", "TU")
             export("armor-display", "cloak", "coat.dbc", "40", "42", "Cape",
                    dbc_dir / "ItemDisplayInfo.dbc")
-            subprocess.run([exe, library, stage], check=True)
+            args = [exe, library, stage]
+            if os.environ.get("WSWRATH_PATCH") and os.environ.get("WSWRATH_WOW_DATA"):
+                args.append(os.environ["WSWRATH_PATCH"])
+            subprocess.run(args, check=True)

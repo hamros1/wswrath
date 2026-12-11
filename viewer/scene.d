@@ -27,13 +27,14 @@ string sibling(string path)
 class Weapon
 {
     string path;
-    Vec3[] positions;
+    Vec3[] positions, originalPositions;
     ushort[] triangles;
     float[2][] uv;
-    Diffuse texture;
+    Diffuse texture, normalMap, emission;
     bool textured;
     WeaponSockets sockets;
     size_t sections;
+    size_t[] sectionIds;
     size_t section;
     float scale = 1;
     string textureFile;
@@ -49,26 +50,32 @@ class Weapon
         textured = true;
     }
 
-    void loadM3(Bytes file, size_t section, float scale)
+    void loadM3(Bytes file, size_t section, float scale,size_t[] ids=null)
     {
         sections = sectionCount(file);
         this.section = section;
         this.scale = scale;
-        auto m = readMesh(file, section, scale);
+        sectionIds=ids.length ? ids : [section];
+        auto m=sectionIds.length>1 ? readBakeMeshes(file,sectionIds,scale) : readMesh(file,sectionIds[0],scale);
+        setMesh(m);
+    }
+
+    void setMesh(ref Mesh m)
+    {
         positions = meshPositions(m);
         triangles = m.indices;
         uv.length = m.vertices.length;
         foreach (i, ref v; m.vertices) uv[i] = v.uv;
     }
 
-    this(string input, bool donor, size_t section, float scale, string texturePath = null)
+    this(string input, bool donor, size_t section, float scale, string texturePath = null,size_t[] ids=null)
     {
         import std.math : isFinite;
         path = absolutePath(input);
         auto file = loadFile(path);
         if (!donor && path.toLower.endsWith(".m3"))
         {
-            loadM3(file, section, scale);
+            loadM3(file, section, scale,ids);
         }
         else
         {
@@ -109,24 +116,29 @@ class Session
     Weapon[2] weapons; // custom, donor
     int[3][2] picks = [[-1,-1,-1],[-1,-1,-1]];
     int active;
-    bool complete, valid;
+    bool complete, valid, flipTip, flipFace;
     string problem;
-    RigidFit fit;
-    Vec3[] overlay;
+
 
     void refresh()
     {
         valid = complete = false;
-        overlay = null;
+        auto source=weapons[0];
+        if(source)
+        {
+            if(!source.originalPositions.length) source.originalPositions=source.positions;
+            source.positions=source.originalPositions;
+        }
         problem = null;
         if (!weapons[0] || !weapons[1]) return;
         auto ids = indices();
         complete = ids.length == 6;
         try
         {
-            fit = socketFit(weapons[1].positions, weapons[0].positions, complete ? ids : null);
-            overlay.length = weapons[1].positions.length;
-            foreach (i, p; weapons[1].positions) overlay[i] = fit.position(p);
+            auto fit=weaponAlignment(source.originalPositions,weapons[1].positions,complete ? ids : null,flipTip,flipFace);
+            auto aligned=new Vec3[source.originalPositions.length];
+            foreach(i,p;source.originalPositions) aligned[i]=fit.position(p);
+            source.positions=aligned;
             valid = true;
         }
         catch (Exception e) { problem = e.msg; }

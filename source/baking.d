@@ -22,6 +22,7 @@ private struct Hit
 {
     double distance2;
     UV uv;
+    const(Face)* face;
 }
 
 private struct Face
@@ -68,6 +69,7 @@ private struct Face
     {
         if (d2 >= hit.distance2) return;
         hit.distance2 = d2;
+        hit.face = &this;
         foreach (j; 0 .. 2) hit.uv[j] = w[0] * uv[0][j] + w[1] * uv[1][j] + w[2] * uv[2][j];
     }
 }
@@ -219,14 +221,17 @@ private Vec3[] regionBounds(const(Face)[] targets, const(Region)[] regions)
 }
 
 ubyte[] bakeRegion(ref Mesh source, Bytes tex, Bytes model, Bytes skin, Region region,
-                   size_t[] anchors, size_t[] sections, const(Region)[] fitRegions, double reach)
+                   size_t[] anchors, size_t[] sections, const(Region)[] fitRegions, double reach, bool fitted = false, bool opaque = false, bool allowEmpty = false, int texelScale = 1)
 {
     enforce(sections.length, "Choose target SKIN section indices with --sections");
     enforce(reach.isFinite && reach > 0 && (reach * reach).isFinite, "Projection reach must be finite and positive");
     auto donor = referencePositions(model);
     auto targets = targetFaces(model, skin, donor, sections);
-    auto reference = anchors.length ? donor : regionBounds(targets, fitRegions);
-    fitRigid(source, reference, anchors, false);
+    if (!fitted)
+    {
+        auto reference = anchors.length ? donor : regionBounds(targets, fitRegions);
+        fitRigid(source, reference, anchors, false);
+    }
     auto faces = new Face[source.indices.length / 3];
     foreach (i, ref f; faces)
     {
@@ -240,7 +245,11 @@ ubyte[] bakeRegion(ref Mesh source, Bytes tex, Bytes model, Bytes skin, Region r
     }
     auto tree = new Branch(faces);
     auto image = Diffuse(tex);
-    int w = region.w, h = region.h;
+    enforce(texelScale==1 || texelScale==2 || texelScale==4,"Unsupported atlas resolution");
+    int w=region.w,h=region.h;
+    struct Transfer { const(Face)* face; V point,dx,dy; }
+    Transfer[] transfer;
+    if(texelScale>1) transfer.length=w*h;
     auto pixels = new ubyte[4 * w * h]; // transparent outside the projected garment
     auto best = new double[w * h];
     best[] = reach * reach;
@@ -251,8 +260,7 @@ ubyte[] bakeRegion(ref Mesh source, Bytes tex, Bytes model, Bytes skin, Region r
         auto pos = target.p;
         foreach (ref p; uv)
         {
-            p[0] -= region.x;
-            p[1] -= region.y;
+            p[0]-=region.x; p[1]-=region.y;
         }
         // Rasterize the character triangle in this atlas region and interpolate
         // its bind-pose XYZ before querying the fitted source surface.
@@ -265,6 +273,15 @@ ubyte[] bakeRegion(ref Mesh source, Bytes tex, Bytes model, Bytes skin, Region r
             lo[k] = cast(int)clamp(floor(min(uv[0][k], uv[1][k], uv[2][k])), 0.0, double(limit));
             hi[k] = cast(int)clamp(ceil(max(uv[0][k], uv[1][k], uv[2][k])), 0.0, double(limit));
         }
+        V dx,dy;
+        if(transfer.length)
+        {
+            // Derivatives of bind-space position with respect to Wrath atlas UV.
+            dx[]=((pos[1][]-pos[0][])*(uv[2][1]-uv[0][1])-
+                  (pos[2][]-pos[0][])*(uv[1][1]-uv[0][1]))/det;
+            dy[]=((pos[2][]-pos[0][])*(uv[1][0]-uv[0][0])-
+                  (pos[1][]-pos[0][])*(uv[2][0]-uv[0][0]))/det;
+        }
         foreach (y; lo[1] .. hi[1]) foreach (x; lo[0] .. hi[0])
         {
             UV sample=[x + 0.5, y + 0.5];
@@ -275,13 +292,45 @@ ubyte[] bakeRegion(ref Mesh source, Bytes tex, Bytes model, Bytes skin, Region r
             auto i = y * w + x;
             Hit hit;
             hit.distance2 = best[i];
-            tree.nearest(q, hit);
+            tree.nearest(q,hit);
             if (hit.distance2 >= best[i]) continue;
             best[i] = hit.distance2;
+            if(transfer.length) { transfer[i]=Transfer(hit.face,q,dx,dy); ++hits; continue; }
             pixels[4 * i .. 4 * i + 4] = image.sample(hit.uv[0], hit.uv[1])[];
+            if (opaque) pixels[4*i+3]=255;
             ++hits;
         }
     }
-    enforce(hits > 0, "No texels reached the source mesh; check region, sections, landmarks and reach");
+    enforce(allowEmpty || hits > 0, "No texels reached the source mesh; check region, sections, landmarks and reach");
+    if(transfer.length)
+    {
+        int width=w*texelScale, height=h*texelScale;
+        auto detail=new ubyte[4*width*height];
+        foreach(i,ref mapping;transfer) if(mapping.face)
+        {
+            // Keep the native visibility decision. Project the four corners
+            // onto its source face so UV interpolation never spans an atlas seam.
+            UV[4] corners;
+            foreach(j;0..4)
+            {
+                V q;
+                q[]=mapping.point[]+mapping.dx[]*((j%2)-0.5)+mapping.dy[]*((j/2)-0.5);
+                Hit corner; corner.distance2=double.infinity;
+                mapping.face.nearest(q,corner);
+                corners[j]=corner.uv;
+            }
+            foreach(y;0..texelScale) foreach(x;0..texelScale)
+            {
+                double u=(x+0.5)/texelScale,v=(y+0.5)/texelScale;
+                UV sample;
+                sample[]=corners[0][]*((1-u)*(1-v))+corners[1][]*(u*(1-v))+
+                         corners[2][]*((1-u)*v)+corners[3][]*(u*v);
+                auto at=4*((i/w*texelScale+y)*width+i%w*texelScale+x);
+                detail[at..at+4]=image.sample(sample[0],sample[1])[];
+                if(opaque) detail[at+3]=255;
+            }
+        }
+        return rawBLP(width,height,detail);
+    }
     return rawBLP(w, h, pixels);
 }

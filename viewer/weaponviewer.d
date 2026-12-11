@@ -1,6 +1,6 @@
 module weaponviewer;
 
-import itembrowser;
+import itembrowser, portworkflow;
 import nativegui, scene, viewport, viewcontrols, armorwindow, armorscene, characterlibrary;
 import std.algorithm : clamp, endsWith, min;
 import std.conv : to;
@@ -13,17 +13,20 @@ import std.process : escapeShellCommand;
 import std.stdio : writeln, stderr;
 import std.string : fromStringz, toStringz, toLower, split;
 
-enum usage = "wswrath-viewer --items [PATCH_FOLDER]\nwswrath-viewer --armor [--characters=ROOT] [--stage=STAGE --slot=Helmet --display=ID]\nwswrath-viewer --prepare-characters CLIENT_DATA [NEW_LIBRARY]\nwswrath-viewer [CUSTOM.m3|CUSTOM.m2 [DONOR.m2]] [--mesh=N] [--scale=S] [--texture=FILE.tex|FILE.blp] [--anchors=S0,S1,S2,D0,D1,D2]";
+enum usage = portHelp ~ "\nwswrath-viewer --items [PATCH_FOLDER] [--search=NAME_OR_ID]\nwswrath-viewer --armor [--port=OUTPUT_DIR] [--characters=ROOT] [--stage=STAGE --slot=Helmet --display=ID]\nwswrath-viewer --prepare-characters CLIENT_DATA [NEW_LIBRARY]\nwswrath-viewer [CUSTOM.m3|CUSTOM.m2 [DONOR.m2]] [--mesh=N] [--scale=S] [--texture=FILE.tex|FILE.blp] [--anchors=S0,S1,S2,D0,D1,D2]";
 private App app;
 
 class App
 {
     Session session;
     Viewport[2] views;
+    Widget panel;
     Widget window, status, copy, meshChoice, textureButton;
-    bool settingSection;
+    bool settingSection, manualDonor;
+    void delegate() onManualDonor;
     Widget[2] canvases, filenames;
     Widget[3] steps;
+    Widget flipTip, flipFace;
     int[2] hover = [-1,-1];
     size_t section;
     float scale = 1;
@@ -32,24 +35,29 @@ class App
     double lastX, lastY;
     bool showWire;
 
-    this(size_t section, float scale)
+    this(size_t section, float scale, Widget parent = null, Widget parentWindow = null)
     {
         this.section = section;
         this.scale = scale;
         session = new Session;
         foreach (ref v; views) v = new Viewport;
-        window = gtk_window_new(0);
-        gtk_window_set_title(window,"Weapon fitting · WildStar to Wrath");
-        gtk_window_set_default_size(window,1100,650);
-        on(window,"destroy",cast(Callback)&quit);
-        auto root = box(1,10);
+        window = parentWindow;
+        if (!parent)
+        {
+            window = gtk_window_new(0);
+            gtk_window_set_title(window,"Weapon fitting · WildStar to Wrath");
+            gtk_window_set_default_size(window,1100,650);
+            on(window,"destroy",cast(Callback)&quit);
+        }
+        auto root = panel = box(1,10);
+        g_object_set_data(root, "wswrath-fitter", cast(void*)this);
         gtk_container_set_border_width(root,16);
-        gtk_container_add(window,root);
+        if (parent) add(parent,root,true); else gtk_container_add(window,root);
         auto header = box(0,8);
         add(root,header);
         add(header,label("Weapon fitting","heading"),true);
-        add(header,button("WildStar items…",cast(Callback)&browseWildStar));
-        add(header,button("Armor preview…",cast(Callback)&openArmor));
+        if (!parent) add(header,button("WildStar items…",cast(Callback)&browseWildStar));
+        if (!parent) add(header,button("Armor preview…",cast(Callback)&openArmor));
         add(header,button("Reset view",cast(Callback)&resetCamera));
         copy = button("Copy CLI fit",cast(Callback)&copyFit);
         add(header,copy);
@@ -108,6 +116,13 @@ class App
             add(controls,steps[i]);
         }
         add(controls,button("Clear picks",cast(Callback)&clearPicks));
+        flipTip=gtk_check_button_new_with_label("Flip tip");
+        flipFace=gtk_check_button_new_with_label("Flip face");
+        foreach(w;[flipTip,flipFace])
+        {
+            add(controls,w);
+            on(w,"toggled",cast(Callback)&flipWeapon);
+        }
         auto wire = gtk_check_button_new_with_label("Donor overlay");
         on(wire,"toggled",cast(Callback)&toggleWire);
         gtk_box_pack_end(controls,wire,0,0,0);
@@ -117,17 +132,17 @@ class App
         update();
     }
 
-    void open(int side, string path, string texture = "")
+    void open(int side, string path, string texture = "",size_t[] sectionIds=null)
     {
         auto m3 = path.toLower.endsWith(".m3");
-        auto model = new Weapon(path,side==1,m3 ? section : 0,m3 ? scale : 1,texture);
+        auto model = new Weapon(path,side==1,m3 ? section : 0,m3 ? scale : 1,texture,sectionIds);
         if (!side)
         {
             settingSection = true;
             scope(exit) settingSection = false;
             gtk_spin_button_set_range(meshChoice,0,model.sections ? model.sections-1 : 0);
             gtk_spin_button_set_value(meshChoice,model.section);
-            gtk_widget_set_sensitive(meshChoice,model.sections>1);
+            gtk_widget_set_sensitive(meshChoice,model.sections>1 && model.sectionIds.length<=1);
             gtk_widget_set_sensitive(textureButton,1);
         }
         session.weapons[side] = model;
@@ -135,11 +150,36 @@ class App
         session.active = 0;
         session.refresh();
         hover[side] = -1;
-        views[side].camera.frame(model.positions);
+        frame();
         views[side].dirty = true;
         auto name = baseName(path);
+        if(model.sectionIds.length>1) name~=format(" · %s meshes",model.sectionIds.length);
         gtk_label_set_text(filenames[side],name.toStringz);
         gtk_widget_set_tooltip_text(filenames[side],model.path.toStringz);
+        update();
+    }
+
+    void frame()
+    {
+        auto reference=session.weapons[1];
+        foreach(i,view;views)
+        {
+            auto model=session.valid ? reference : session.weapons[i];
+            if(model) view.camera.frame(model.positions);
+            view.dirty=true;
+        }
+    }
+
+    void clearDonor()
+    {
+        manualDonor=false;
+        session.weapons[1]=null;
+        session.picks[1][]=-1;
+        session.refresh();
+        hover[1]=-1;
+        frame();
+        gtk_label_set_text(filenames[1],"Select a Wrath donor");
+        gtk_widget_set_tooltip_text(filenames[1],null);
         update();
     }
 
@@ -152,16 +192,17 @@ class App
             gtk_button_set_label(steps[i],text.toStringz);
             gtk_widget_set_name(steps[i],i == session.active ? "current" : "step");
         }
-        gtk_widget_set_sensitive(copy,session.complete && session.valid);
+        gtk_widget_set_sensitive(copy,session.valid);
+        foreach(widget;[flipTip,flipFace]) gtk_widget_set_sensitive(widget,session.valid && !session.complete);
         string info;
         if (session.problem.length) info = session.problem ~ ". Select a landmark and pick it again.";
         else if (!session.weapons[0] || !session.weapons[1]) info = "Open a custom weapon and a Wrath donor to fit their enchant points.";
         else if (session.complete) info = "Landmark fit ready. Select any landmark to adjust it.";
-        else info = "Bounds preview   ·   Pick the " ~ landmarks[session.active].toLower ~
+        else info = "Aligned to donor   ·   Pick the " ~ landmarks[session.active].toLower ~
             (session.picks[0][session.active] < 0 && session.picks[1][session.active] < 0 ? " on each weapon." :
              session.picks[0][session.active] < 0 ? " on the custom weapon." : " on the donor weapon.");
         message(info);
-        foreach (canvas; canvases) gtk_widget_queue_draw(canvas);
+        foreach(i,canvas;canvases) { views[i].dirty=true; gtk_widget_queue_draw(canvas); }
     }
 
     void message(string text) { gtk_label_set_text(status,text.toStringz); }
@@ -179,8 +220,8 @@ class App
         {
             auto donor = session.weapons[1];
             Point[] projected;
-            projected.length = session.overlay.length;
-            foreach (i,p; session.overlay) projected[i] = view.projection.project(p);
+            projected.length = donor.positions.length;
+            foreach (i,p; donor.positions) projected[i] = view.projection.project(p);
             cairo_set_source_rgba(cr,0.96,0.78,0.44,0.29);
             cairo_set_line_width(cr,0.7);
             for (size_t t = 0; t < donor.triangles.length; t += 3)
@@ -203,7 +244,6 @@ class App
             {
                 if (id == ushort.max) continue;
                 auto p = sockets.records[id].position;
-                if (!side) p = session.fit.position(p);
                 marker(cr,view.projection.project(p),i.to!string,true);
             }
         }
@@ -242,10 +282,20 @@ private void marker(Cairo cr, Point p, string text, bool socket)
 
 extern(C) private void openArmor(Widget,void*) { showArmor(false,defaultLibrary()); }
 extern(C) private void quit(Widget,void*) { gtk_main_quit(); }
-extern(C) private int draw(Widget,Cairo cr,void* data) { app.paint(tag(data),cr); return 1; }
-extern(C) private void chooseStep(Widget,void* data) { app.session.active = tag(data); app.update(); }
-extern(C) private void clearPicks(Widget,void*)
+private App fitterFor(Widget w)
 {
+    while (w)
+    {
+        if (auto owner = g_object_get_data(w, "wswrath-fitter")) return cast(App)owner;
+        w = gtk_widget_get_parent(w);
+    }
+    return app;
+}
+extern(C) private int draw(Widget w,Cairo cr,void* data) { auto app = fitterFor(w); app.paint(tag(data),cr); return 1; }
+extern(C) private void chooseStep(Widget w,void* data) { auto app = fitterFor(w); app.session.active = tag(data); app.update(); }
+extern(C) private void clearPicks(Widget w,void*)
+{
+    auto app = fitterFor(w);
     foreach (ref side; app.session.picks) side[] = -1;
     app.session.active = 0;
     app.session.refresh();
@@ -253,25 +303,43 @@ extern(C) private void clearPicks(Widget,void*)
 }
 extern(C) private void toggleWire(Widget w,void*)
 {
+    auto app = fitterFor(w);
     app.showWire = gtk_toggle_button_get_active(w)!=0;
     gtk_widget_queue_draw(app.canvases[0]);
 }
-extern(C) private void resetCamera(Widget,void*)
+extern(C) private void flipWeapon(Widget w,void*)
 {
-    foreach (i, v; app.views)
-    {
-        if (app.session.weapons[i]) v.camera.frame(app.session.weapons[i].positions);
-        v.dirty = true;
-        gtk_widget_queue_draw(app.canvases[i]);
-    }
+    auto app=fitterFor(w);
+    app.session.flipTip=gtk_toggle_button_get_active(app.flipTip)!=0;
+    app.session.flipFace=gtk_toggle_button_get_active(app.flipFace)!=0;
+    app.session.refresh(); app.update();
 }
-extern(C) private void copyFit(Widget,void*)
+extern(C) private void resetCamera(Widget w,void*)
 {
+    auto app = fitterFor(w);
+    app.frame();
+    app.update();
+}
+extern(C) private void copyFit(Widget w,void*)
+{
+    auto app = fitterFor(w);
     auto custom = app.session.weapons[0];
     string[] options;
     if (custom.sections) options = [custom.section.to!string, format("%.9g",custom.scale)];
     options ~= "--donor=" ~ app.session.weapons[1].path;
-    options ~= app.session.anchorArgument();
+    if(custom.sectionIds.length>1)
+    {
+        import std.algorithm : map;
+        import std.array : join;
+        options~="--meshes="~custom.sectionIds.map!(i=>i.to!string).join(",");
+    }
+    options~="--orient-to-donor";
+    if(app.session.complete) options ~= app.session.anchorArgument();
+    else
+    {
+        if(app.session.flipTip) options~="--flip-tip";
+        if(app.session.flipFace) options~="--flip-face";
+    }
     auto args = escapeShellCommand(options);
     auto clip = gtk_clipboard_get(gdk_atom_intern_static_string("CLIPBOARD"));
     gtk_clipboard_set_text(clip,args.toStringz,-1);
@@ -279,8 +347,9 @@ extern(C) private void copyFit(Widget,void*)
     writeln(args);
     app.message("Copied fit arguments. Paste after the weapon name in wswrath weapon.");
 }
-extern(C) private void openModel(Widget,void* data)
+extern(C) private void openModel(Widget w,void* data)
 {
+    auto app = fitterFor(w);
     auto side = tag(data);
     auto title = side==2 ? "Open diffuse texture" : side ? "Open donor weapon" : "Open custom weapon";
     auto dlg = gtk_file_chooser_dialog_new(title.ptr,app.window,0,
@@ -317,12 +386,14 @@ extern(C) private void openModel(Widget,void* data)
             if (!side) app.section = 0;
             scope(failure) app.section = previous;
             app.open(side,path.fromStringz.idup);
+            if(side) { app.manualDonor=true; if(app.onManualDonor) app.onManualDonor(); }
         }
     }
     catch (Exception e) { app.message(e.msg); }
 }
 extern(C) private void changeSection(Widget spin,void*)
 {
+    auto app = fitterFor(spin);
     if (app.settingSection) return;
     auto model = app.session.weapons[0];
     if (!model || !model.sections) return;
@@ -339,6 +410,7 @@ extern(C) private void changeSection(Widget spin,void*)
 }
 extern(C) private int press(Widget w,void* event,void* data)
 {
+    auto app = fitterFor(w);
     int side = tag(data);
     uint key;
     double x,y;
@@ -358,9 +430,10 @@ extern(C) private int press(Widget w,void* event,void* data)
     }
     return 1;
 }
-extern(C) private int release(Widget,void*,void*) { app.dragSide = -1; return 1; }
+extern(C) private int release(Widget w,void*,void*) { auto app = fitterFor(w); app.dragSide = -1; return 1; }
 extern(C) private int motion(Widget w,void* event,void* data)
 {
+    auto app = fitterFor(w);
     int side = tag(data);
     double x,y;
     gdk_event_get_coords(event,&x,&y);
@@ -375,6 +448,11 @@ extern(C) private int motion(Widget w,void* event,void* data)
         }
         else { v.camera.panX+=dx; v.camera.panY+=dy; }
         app.lastX=x; app.lastY=y;
+        if(app.session.valid)
+        {
+            app.views[1-side].camera=v.camera; app.views[1-side].dirty=true;
+            gtk_widget_queue_draw(app.canvases[1-side]);
+        }
         v.dirty=true;
         app.hover[side]=-1;
     }
@@ -390,12 +468,14 @@ extern(C) private int motion(Widget w,void* event,void* data)
 }
 extern(C) private int leave(Widget w,void*,void* data)
 {
+    auto app = fitterFor(w);
     app.hover[tag(data)]=-1;
     gtk_widget_queue_draw(w);
     return 0;
 }
 extern(C) private int scroll(Widget w,void* event,void* data)
 {
+    auto app = fitterFor(w);
     int direction;
     double dx=0,dy=0;
     if (!gdk_event_get_scroll_direction(event,&direction)) return 0;
@@ -404,6 +484,12 @@ extern(C) private int scroll(Widget w,void* event,void* data)
     else if (!gdk_event_get_scroll_deltas(event,&dx,&dy)) return 0;
     auto v=app.views[tag(data)];
     v.camera.zoom=clamp(v.camera.zoom*exp(-dy*0.16),0.1,24.0);
+    if(app.session.valid)
+    {
+        auto other=1-tag(data);
+        app.views[other].camera=v.camera; app.views[other].dirty=true;
+        gtk_widget_queue_draw(app.canvases[other]);
+    }
     v.dirty=true;
     app.hover[tag(data)]=-1;
     gtk_widget_queue_draw(w);
@@ -414,6 +500,7 @@ int main(string[] args)
 {
     try
     {
+        if(args.length>=2 && args[1]=="port") { port(args[1..$]); return 0; }
         if (args.length>=2 && args[1]=="--prepare-characters")
         {
             enforce(args.length==3 || args.length==4,usage);
@@ -422,26 +509,30 @@ int main(string[] args)
             writeln("Character library ready at ",root);
             return 0;
         }
-        if (args.length >= 2 && args[1] == "--items")
+        if (args.length == 1 || args[1] == "--items")
         {
-            enforce(args.length <= 3, usage);
+            string query;
+            if (args.length>1) args=args[1..$];
+            getopt(args,config.caseSensitive,"search",&query);
+            enforce(args.length <= 2, usage);
             enforce(gtk_init_check(null,null) != 0, "Cannot open a GTK display");
             applyViewerStyle();
-            showItemBrowser(true, args.length == 3 ? args[2] : null);
+            showItemBrowser(true, args.length == 2 ? args[1] : null,query);
             gtk_main();
             return 0;
         }
         if (args.length>=2 && args[1]=="--armor")
         {
-            string library=defaultLibrary(),stage,slot="Helmet";
+            string library=defaultLibrary(),stage,job,slot="Helmet";
             int displayId;
             args=args[1..$];
-            getopt(args,config.caseSensitive,"characters",&library,"stage",&stage,"slot",&slot,"display",&displayId);
+            getopt(args,config.caseSensitive,"characters",&library,"stage",&stage,"port",&job,"slot",&slot,"display",&displayId);
             enforce(args.length==1 && displayId>=0 && (!displayId || stage.length),usage);
+            enforce(!job.length || !stage.length,"Choose a port folder or individual stage");
             auto slotId = armorSlot(slot);
             enforce(gtk_init_check(null,null)!=0,"Cannot open a GTK display");
             applyViewerStyle();
-            showArmor(true,library,stage,displayId,slotId);
+            showArmor(true,library,stage,displayId,slotId,job);
             gtk_main();
             return 0;
         }

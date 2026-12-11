@@ -122,15 +122,28 @@ ModelFiles writeModel(Mesh mesh, string name, string texture, ushort blend, Weap
 
 ubyte[] textureToBLP(Bytes file)
 {
+    return convertTexture(file, false);
+}
+
+// Region tiles can have non-power-of-two dimensions. Only their top level is
+// used for preview and atlas assembly, before exporting a complete square atlas.
+ubyte[] textureMipZero(Bytes file)
+{
+    return convertTexture(file, true);
+}
+
+private ubyte[] convertTexture(Bytes file, bool topOnly)
+{
     enforce(file.length >= 112 && number!uint(file,0) == 0x474658 &&
             number!uint(file,4) == 3, "Expected a WildStar v3 TEX");
     uint w = number!uint(file,8), h = number!uint(file,12), levels = number!uint(file,24);
-    enforce(w && h && w <= 16384 && h <= 16384 && !(w & (w-1)) && !(h & (h-1)),
+    enforce(w && h && w <= 16384 && h <= 16384 && (topOnly || (!(w & (w-1)) && !(h & (h-1)))),
             "Expected power-of-two dimensions up to 16384");
     enforce(number!uint(file,16) == 1 && number!uint(file,20) == 1, "Only 2D textures are supported");
     bool jpeg = number!uint(file,32) != 0;
     auto format = number!uint(file,28);
-    bool raw = format <= 1;
+    bool gray = format == 6 && !jpeg;
+    bool raw = format <= 1 || gray;
     enforce(raw || format == 13 || format == 14 || format == 15, "Unsupported TEX compression");
     uint maxLevels = 1;
     for (auto extent = max(w,h); extent > 1; extent >>= 1) ++maxLevels;
@@ -144,7 +157,7 @@ ubyte[] textureToBLP(Bytes file)
     blp[10] = raw ? 2 : (format == 15 ? 7 : (format == 14 ? 1 : 0));
     // Wrath derives the mip count from the dimensions when this flag is set.
     // For a partial source pyramid, export the full-resolution image alone.
-    uint outputLevels = levels == maxLevels ? levels : 1;
+    uint outputLevels = !topOnly && levels == maxLevels ? levels : 1;
     blp[11] = outputLevels > 1;
     put(blp, 12, w);
     put(blp, 16, h);
@@ -153,7 +166,7 @@ ubyte[] textureToBLP(Bytes file)
     if (jpeg)
     {
         mips[0] = diffusePixels(file, w, h, levels);
-        outputLevels = levels > 1 ? maxLevels : 1;
+        outputLevels = !topOnly && levels > 1 ? maxLevels : 1;
         blp[11] = outputLevels > 1;
         foreach (level; 1 .. outputLevels)
         {
@@ -164,9 +177,19 @@ ubyte[] textureToBLP(Bytes file)
     else foreach_reverse (level; 0 .. levels)
     {
         ulong x = max(1u, w >> level), y = max(1u, h >> level);
-        ulong size = raw ? 4*x*y : ((x+3)/4)*((y+3)/4)*(format == 13 ? 8 : 16);
+        ulong size = gray ? x*y : raw ? 4*x*y : ((x+3)/4)*((y+3)/4)*(format == 13 ? 8 : 16);
         mips[level] = span(file, cursor, size);
         cursor += mips[level].length;
+        if (gray && level < outputLevels)
+        {
+            auto pixels = new ubyte[4*size];
+            foreach (i, value; mips[level])
+            {
+                pixels[4*i .. 4*i+3] = value;
+                pixels[4*i+3] = 255;
+            }
+            mips[level] = pixels;
+        }
     }
     foreach (level; 0 .. outputLevels)
     {
@@ -175,4 +198,43 @@ ubyte[] textureToBLP(Bytes file)
         blp ~= mips[level];
     }
     return blp;
+}
+
+// Add an independently weighted emissive pass to a freshly generated rigid M2.
+void addGlow(ref ModelFiles files, string texture)
+{
+    ref m() { return files.model; }
+    ref s() { return files.skin; }
+    size_t appendSecond(ref ubyte[] bytes, uint desc, uint stride)
+    {
+        enforce(number!uint(bytes,desc)==1,"Expected a single-layer equipment model");
+        auto old = number!uint(bytes,desc+4);
+        auto start = arrayBlock(bytes,desc,2,stride);
+        bytes[start..start+stride] = bytes[old..old+stride];
+        return start+stride;
+    }
+    auto tex = appendSecond(m(),0x50,16);
+    textArray(m(),tex+8,texture);
+    auto material = appendSecond(m(),0x70,4);
+    put(m(),material,ushort(17)); // unlit, depth writes disabled
+    put(m(),material+2,ushort(4)); // additive
+    put(m(),appendSecond(m(),0x80,2),ushort(1));
+    put(m(),appendSecond(m(),0x90,2),ushort(1));
+    auto batch = appendSecond(s(),36,24);
+    s()[batch..batch+24] = s()[batch-24..batch];
+    foreach (off; [10,12,16,20]) put(s(),batch+off,ushort(1));
+    auto cycle = arrayBlock(m(),0x14,1,4);
+    import materials : glowPeriodMs;
+    put(m(),cycle,glowPeriodMs);
+    auto weight = appendSecond(m(),0x58,20);
+    put(m(),weight,ushort(1)); // linear interpolation on global sequence zero
+    auto times = arrayBlock(m(),weight+4,1,8);
+    auto values = arrayBlock(m(),weight+12,1,8);
+    auto t = arrayBlock(m(),times,3,4);
+    auto v = arrayBlock(m(),values,3,2);
+    foreach (i,val; [8192,24575,8192])
+    {
+        put(m(),t+4*i,cast(uint)(glowPeriodMs*i/2));
+        put(m(),v+2*i,cast(ushort)val);
+    }
 }

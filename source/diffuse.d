@@ -2,7 +2,7 @@ module diffuse;
 
 import binaryio;
 import std.math : floor;
-import wrath : textureToBLP;
+import wrath : textureMipZero;
 
 // Sample mip zero of a BLP created by textureToBLP, including BC1/2/3.
 alias Pixel = ubyte[4]; // BGRA
@@ -14,7 +14,7 @@ struct Diffuse
 
     this(Bytes tex)
     {
-        this = fromBLP(textureToBLP(tex));
+        this = fromBLP(textureMipZero(tex));
     }
 
     static Diffuse fromBLP(Bytes blp)
@@ -37,6 +37,10 @@ struct Diffuse
         enforce(result.data.length == bytes, "Invalid BLP top mip size");
         return result;
     }
+
+    @property bool loaded() const { return data.length != 0; }
+    @property uint rows() const { return height; }
+    @property uint columns() const { return width; }
 
     Pixel sample(double u, double v) const
     {

@@ -1,5 +1,6 @@
 module app;
 
+import equipment, donors, donorarchive;
 import armor, attachments, baking, binaryio, display, fitting, mesh, mpq, vault, wrath;
 import std.algorithm : canFind, all;
 import std.ascii : isAlphaNum;
@@ -24,10 +25,12 @@ wswrath — WildStar to Wrath equipment tools
                                            clone a weapon appearance for NAME
   pack STAGING_DIR NEW_FILE.MPQ             package the staged client files
   weapon MODEL.m3 IMAGE.tex NEW_DIR NAME [mesh-index] [scale]
-           [--donor=WEAPON.m2] [--anchors=S0,S1,S2,D0,D1,D2]
+           [--donor=WEAPON.m2|auto] [--type=Dagger] [--wow-data=DIR] [--sockets-only] [--flip-tip] [--flip-face] [--anchors=S0,S1,S2,D0,D1,D2]
                                            write M2, SKIN and BLP; donor supplies enchant sockets
   shoulder MODEL.m3 IMAGE.tex DONOR.m2 STAGING_DIR NAME [--mesh=N] [--mirror-y]
            [--anchors=S0,S1,S2,D0,D1,D2]   fit one shoulder and export M2, SKIN and BLP
+  --normal=NORMAL.tex bakes fixed-light surface detail for rigid exports and armor-bake.
+  --glow=GLOW.tex adds a looping emissive layer to rigid equipment exports.
   points MODEL.m3 [mesh-index] | DONOR.m2   list landmark indices and XYZ in Wrath space
   shoulder-display BASE.dbc DONOR_ID NEW_ID LEFT_NAME RIGHT_NAME NEW_FILE.dbc [ICON_NAME]
   head | shield | offhand MODEL.m3 IMAGE.tex DONOR.m2 STAGING_DIR NAME [fit options]
@@ -35,48 +38,11 @@ wswrath — WildStar to Wrath equipment tools
   armor-sections CHARACTER00.skin          list section indices and geoset IDs for baking
   armor-bake REGION MODEL.m3 IMAGE.tex CHARACTER.m2 CHARACTER00.skin STAGE NAME
              --sections=N[,N] [--anchors=S0,S1,S2,D0,D1,D2 | --fit-regions=TU,TL]
-             [--mesh=N] [--sex=U] [--reach=0.1]
+             [--mesh=N] [--sex=U] [--reach=0.1] [--prefit]
   armor-texture REGION IMAGE.tex STAGE NAME [U|M|F]   stage prepared component art
   armor-display SLOT BASE.dbc DONOR_ID NEW_ID NAME NEW_FILE.dbc [REGION ...] [--icon=NAME]
   Body regions: AU AL HA TU TL LU LL FO. Use cape for a cloak texture.
 HELP";
-
-Bytes load(string path)
-{
-    enforce(getSize(path) <= 512UL*1024*1024, "Input exceeds 512 MiB");
-    return cast(Bytes)read(path);
-}
-
-void saveNew(string path, Bytes data)
-{
-    auto f = File(path, "wbx");
-    scope(failure) { if (exists(path)) remove(path); }
-    f.rawWrite(data);
-    f.close();
-}
-
-void checkName(string name)
-{
-    enforce(name.length > 0 && name.length <= 64 &&
-            name.all!(c => isAlphaNum(c) || c == '_' || c == '-'), "Use 1 to 64 ASCII letters, digits, underscores or hyphens");
-}
-
-void saveEquipment(string root, string component, string name, Mesh geo, Bytes tex,
-                   WeaponSockets sockets = WeaponSockets.init)
-{
-    auto texturePath = "Item\\ObjectComponents\\" ~ component ~ "\\" ~ name ~ ".blp";
-    auto model = writeModel(geo, name, texturePath, 0, sockets);
-    auto dir = buildPath(root, "Item", "ObjectComponents", component);
-    mkdirRecurse(dir);
-    auto stem = buildPath(dir, name);
-    saveNew(stem ~ ".m2", model.model);
-    scope(failure) remove(stem ~ ".m2");
-    saveNew(stem ~ "00.skin", model.skin);
-    scope(failure) remove(stem ~ "00.skin");
-    saveNew(stem ~ ".blp", tex);
-    scope(failure) remove(stem ~ ".blp");
-    writefln("%s vertices, %s triangles -> %s", geo.vertices.length, geo.indices.length/3, dir);
-}
 
 size_t[] indexList(string list)
 {
@@ -85,6 +51,14 @@ size_t[] indexList(string list)
     if (list.length)
         foreach (entry; list.split(",")) result ~= entry.to!size_t;
     return result;
+}
+
+private Bytes equipmentColor(string path, string normal)
+{
+    import materials : bakeNormalDetail;
+    import diffuse : Diffuse;
+    auto tex = load(path);
+    return normal.length ? bakeNormalDetail(Diffuse(tex),Diffuse(load(normal))) : tex;
 }
 
 void run(string[] args)
@@ -176,21 +150,23 @@ void run(string[] args)
         break;
     case "armor-bake":
         size_t selection = 0;
-        string anchors, sections, fitRegions, sex = "U";
+        string anchors, sections, meshes, fitRegions, normal, sex = "U";
+        bool fitted, opaque;
         double reach = 0.1;
-        getopt(args, config.caseSensitive, "mesh", &selection, "sections", &sections,
-               "anchors", &anchors, "fit-regions", &fitRegions, "sex", &sex, "reach", &reach);
+        getopt(args, config.caseSensitive, "mesh", &selection, "sections", &sections, "meshes", &meshes,
+               "anchors", &anchors, "fit-regions", &fitRegions, "sex", &sex, "reach", &reach, "prefit", &fitted, "normal", &normal, "opaque", &opaque);
         enforce(args.length == 9, help);
         checkName(args[8]);
         auto index = regionIndex(args[2]);
+        enforce(!fitted || (anchors is null && fitRegions is null), "--prefit already has character-space coordinates");
         enforce(anchors is null || fitRegions is null, "Choose either landmark or bounds fitting");
         Region[] bounds;
         foreach (key; (fitRegions is null ? [args[2]] : fitRegions.split(",")))
             bounds ~= regions[regionIndex(key)];
         auto target = textureFile(args[7], args[8], index, sex);
-        auto geo = readMesh(load(args[3]), selection, 1);
-        auto baked = bakeRegion(geo, load(args[4]), load(args[5]), load(args[6]), regions[index],
-                                indexList(anchors), indexList(sections), bounds, reach);
+        auto geo = readBakeMeshes(load(args[3]), meshes.length ? indexList(meshes) : [selection]);
+        auto baked = bakeRegion(geo, equipmentColor(args[4],normal), load(args[5]), load(args[6]), regions[index],
+                                indexList(anchors), indexList(sections), bounds, reach, fitted, opaque);
         mkdirRecurse(dirName(target));
         saveNew(target, baked);
         break;
@@ -200,9 +176,9 @@ void run(string[] args)
     case "shoulder":
         size_t selection = 0;
         bool mirror;
-        string anchors, variant;
+        string anchors, variant, glow, normal;
         getopt(args, config.caseSensitive, "mesh", &selection, "mirror-y", &mirror, "anchors", &anchors,
-               "variant", &variant);
+               "variant", &variant, "glow", &glow, "normal", &normal);
         enforce(args.length == 7, help);
         auto name = args[6];
         checkName(name);
@@ -223,7 +199,7 @@ void run(string[] args)
         enforce(args[1] == "head" || variant is null, "--variant is for helmets");
         auto geo = readMesh(load(args[2]), selection, 1);
         auto scale = fitRigid(geo, referencePositions(load(args[4])), indexList(anchors), mirror);
-        saveEquipment(args[5], component, name, geo, textureToBLP(load(args[3])));
+        saveEquipment(args[5], component, name, geo, textureToBLP(equipmentColor(args[3],normal)), WeaponSockets.init, glow.length ? load(glow) : null);
         writefln("%s fit, uniform scale %g", anchors.length ? "Landmark" : "Bounds", scale);
         break;
     case "shoulder-display":
@@ -236,24 +212,46 @@ void run(string[] args)
                                    args[5], iconName, args[6]));
         break;
     case "weapon":
-        string donorPath, anchors;
-        getopt(args, config.caseSensitive, "donor", &donorPath, "anchors", &anchors);
+        string donorPath, anchors, glow, normal, kind, data, meshes;
+        bool orient,flipTip,flipFace,socketsOnly;
+        getopt(args, config.caseSensitive, "donor", &donorPath, "meshes",&meshes,"sockets-only",&socketsOnly,"orient-to-donor",&orient,"flip-tip",&flipTip,"flip-face",&flipFace,"type", &kind, "wow-data", &data, "anchors", &anchors, "glow", &glow, "normal", &normal);
         enforce(anchors is null || donorPath.length, "Weapon landmarks require --donor=WEAPON.m2");
         enforce(args.length >= 6 && args.length <= 8, help);
         auto name = args[5];
         checkName(name);
         auto selection = args.length >= 7 ? args[6].to!size_t : 0;
         auto scale = args.length == 8 ? args[7].to!float : 1f;
-        auto geo = readMesh(load(args[2]), selection, scale);
-        auto tex = textureToBLP(load(args[3]));
+        auto geo = meshes.length ? readBakeMeshes(load(args[2]),indexList(meshes),scale) : readMesh(load(args[2]), selection, scale);
+        auto tex = textureToBLP(equipmentColor(args[3],normal));
         WeaponSockets sockets;
+        enforce(!(orient || flipTip || flipFace) || donorPath.length,"Orientation requires a donor");
+        enforce(!socketsOnly || !(orient || flipTip || flipFace),"Choose donor orientation or --sockets-only");
+        orient=!socketsOnly;
+        if (donorPath == "auto")
+        {
+            auto library = new DonorLibrary(data.length ? data : findWrathData());
+            scope(exit) library.close();
+            auto target = weaponTarget(args[2],kind);
+            auto chosen = library.choose(target,meshPositions(geo));
+            enforce(chosen.path.length,"No compatible weapon donor. Specify --type or an M2 path.");
+            donorPath = chosen.path;
+            writeln(chosen.label(target));
+        }
         if (donorPath !is null)
-            sockets = fitWeaponSockets(load(donorPath), geo, indexList(anchors));
+        {
+            auto model=load(donorPath);
+            if(orient)
+            {
+                applyFit(geo,weaponAlignment(meshPositions(geo),referencePositions(model),indexList(anchors),flipTip,flipFace));
+                sockets=readWeaponSockets(model);
+            }
+            else sockets = fitWeaponSockets(model, geo, indexList(anchors));
+        }
         auto root = args[4];
         enforce(!exists(root), "Output directory already exists");
         mkdir(root);
         scope(failure) rmdirRecurse(root);
-        saveEquipment(root, "Weapon", name, geo, tex, sockets);
+        saveEquipment(root, "Weapon", name, geo, tex, sockets, glow.length ? load(glow) : null);
         if (sockets.records.length) writefln("Transferred %s donor attachment points", sockets.records.length);
         break;
     default: throw new Exception(help);

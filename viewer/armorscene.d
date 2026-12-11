@@ -1,5 +1,6 @@
 module armorscene;
 
+import mesh : Mesh;
 import animation, armor, binaryio, contact, diffuse, fitting, mesh, scene;
 import std.algorithm : canFind;
 import std.conv : to;
@@ -8,6 +9,8 @@ import std.file : exists;
 import std.format : format;
 import std.path : absolutePath, buildPath, dirName, stripExtension, expandTilde;
 import std.string : indexOf, toLower;
+
+enum previewTexelScale=4;
 
 enum races=["Human","Orc","Dwarf","NightElf","Scourge","Tauren","Gnome","Troll","BloodElf","Draenei"];
 enum raceLabels=["Human","Orc","Dwarf","Night Elf","Undead","Tauren","Gnome","Troll","Blood Elf","Draenei"];
@@ -26,7 +29,8 @@ int armorSlot(string name)
     case "head": return headSlot;
     case "chest", "robe": return 2;
     case "feet": return 3;
-    case "waist": return 5;
+    case "waist","buckle": return 5;
+    case "pants": return 1;
     case "wrist": return 6;
     case "hands": return 7;
     case "cape": return capeSlot;
@@ -61,6 +65,13 @@ string asset(string root,string relative)
     return result;
 }
 
+struct AttachedMesh
+{
+    uint socket;
+    Mesh mesh;
+    Diffuse color, glow;
+}
+
 class ItemLook
 {
     uint id;
@@ -69,6 +80,11 @@ class ItemLook
     string cape;
     string[8] component;
     uint[3] groups;
+    Diffuse[8] tiles;
+    AttachedMesh[] attachments;
+    Diffuse capeTexture;
+
+    this(uint[3] groups) { this.groups=groups; }
 
     this(string root,uint displayId)
     {
@@ -103,6 +119,16 @@ class ItemLook
     }
 }
 
+Bytes attachmentRecord(Bytes model,uint slot)
+{
+    auto lookup=m2Array(model,0xf8,2);
+    enforce(slot<lookup.length/2,"Character lacks attachment slot "~slot.to!string);
+    auto index=number!ushort(lookup,2*slot);
+    auto records=m2Array(model,0xf0,40);
+    enforce(index<records.length/40,"Missing character attachment");
+    return records[index*40..index*40+40];
+}
+
 private struct RigidPiece
 {
     Weapon drawable;
@@ -119,6 +145,8 @@ class ArmorScene
     Bytes model;
     Vec3[] bind;
     private Bytes skin;
+    size_t[] bodySections;
+    Diffuse baseBodyTexture;
     private Influence[] weights;
     Weapon character, cloak;
     Motion motion;
@@ -148,11 +176,15 @@ class ArmorScene
         buildEquipment();
     }
 
+    Motion loadMotion(size_t index)
+    {
+        return new Motion(model,motionIds[index],(ushort id,ushort variation)
+            => loadFile(asset(library,modelStem(race,sex)~format("%04d-%02d.anim",id,variation))));
+    }
+
     void selectMotion(size_t index)
     {
-        auto next=new Motion(model,motionIds[index],(ushort id,ushort variation)
-            => loadFile(asset(library,modelStem(race,sex)~format("%04d-%02d.anim",id,variation))));
-        motion=next; animation=index;
+        motion=loadMotion(index); animation=index;
     }
 
     private void attach(ItemLook item,string directory,string name,uint slot)
@@ -166,17 +198,17 @@ class ArmorScene
     {
         auto path=asset(item.stage,buildPath("Item","ObjectComponents",directory,name~".m2"));
         enforce(path.exists,"Missing armor model "~name~".m2");
-        auto lookup=m2Array(model,0xf8,2);
-        enforce(slot<lookup.length/2,"Character lacks attachment slot "~slot.to!string);
-        auto index=number!ushort(lookup,2*slot);
-        auto records=m2Array(model,0xf0,40);
-        enforce(index<records.length/40,"Missing character attachment");
-        auto row=records[index*40..$];
+        addAttachment(new Weapon(path,false,0,1),slot);
+    }
+
+    private void addAttachment(Weapon drawable,uint slot)
+    {
+        auto row=attachmentRecord(model,slot);
         RigidPiece piece;
         piece.bone=number!ushort(row,4);
         enforce(piece.bone<motion.pose.length,"Invalid attachment bone");
         piece.socket=readPoint(row,8);
-        piece.drawable=new Weapon(path,false,0,1);
+        piece.drawable=drawable;
         piece.bind=piece.drawable.positions.dup;
         piece.crossings.length=piece.drawable.triangles.length/3;
         pieces~=piece;
@@ -184,28 +216,37 @@ class ArmorScene
 
     private void makeAtlas()
     {
-        ubyte[] pixels=new ubyte[256*256*4];
-        foreach (i; 0..256*256) pixels[4*i..4*i+4]=[164,151,137,255];
+        int scale=1;
+        foreach(item;outfit[0..capeSlot]) if(item)
+            foreach(i,ref tile;item.tiles)
+                if(tile.loaded && tile.columns>regions[i].w) scale=previewTexelScale;
+        int size=256*scale;
+        ubyte[] pixels=new ubyte[size*size*4];
+        foreach (i; 0..size*size) pixels[4*i..4*i+4]=[164,151,137,255];
         foreach (slot,item; outfit[0..capeSlot]) if (item)
         {
             foreach (i,name; item.component)
             {
-                if (!name.length) continue;
-                auto region=regions[i];
-                auto path=buildPath("Item","TextureComponents",region.folder,name);
-                auto sexPath=asset(item.stage,path~(sex ? "_F.blp" : "_M.blp"));
-                auto file=sexPath.exists ? sexPath : asset(item.stage,path~"_U.blp");
-                if (!file.exists) { missing~=name~" ("~sexes[sex]~"/universal)"; continue; }
-                auto tex=Diffuse.fromBLP(loadFile(file));
+                auto region=regions[i].scaled(scale);
+                auto tex=item.tiles[i];
+                if (!tex.loaded)
+                {
+                    if (!name.length) continue;
+                    auto path=buildPath("Item","TextureComponents",region.folder,name);
+                    auto sexPath=asset(item.stage,path~(sex ? "_F.blp" : "_M.blp"));
+                    auto file=sexPath.exists ? sexPath : asset(item.stage,path~"_U.blp");
+                    if (!file.exists) { missing~=name~" ("~sexes[sex]~"/universal)"; continue; }
+                    tex=Diffuse.fromBLP(loadFile(file));
+                }
                 foreach (y; 0..region.h) foreach (x; 0..region.w)
                 {
                     auto src=tex.sample((x+0.5)/region.w,(y+0.5)/region.h);
-                    auto at=((region.y+y)*256+region.x+x)*4;
+                    auto at=((region.y+y)*size+region.x+x)*4;
                     foreach (j; 0..3) pixels[at+j]=cast(ubyte)((src[j]*src[3]+pixels[at+j]*(255-src[3])+127)/255);
                 }
             }
         }
-        character.texture=Diffuse.fromBLP(rawBLP(256,256,pixels));
+        character.texture=Diffuse.fromBLP(rawBLP(size,size,pixels));
         character.textured=true;
     }
 
@@ -213,7 +254,8 @@ class ArmorScene
     {
         // Standard uncustomized body sections. Items select variants on this model.
         uint[19] groups;
-        groups[4]=groups[5]=groups[8]=groups[9]=groups[13]=1;
+        // Geoset 1 closes the scalp above the face on the base character.
+        groups[0]=groups[4]=groups[5]=groups[8]=groups[9]=groups[13]=1;
         groups[7]=2; groups[17]=1;
         foreach (slot,item; outfit) if (item)
         {
@@ -247,18 +289,29 @@ class ArmorScene
             enforce(count%3==0 && ulong(first)+count<=allTriangles.length,"Invalid SKIN section");
             auto which=group==15 ? cloak : character;
             which.triangles~=allTriangles[first..first+count];
+            if (which is character) bodySections~=i;
         }
         enforce(character.triangles.length,"No visible body sections");
         cloakCrossings.length=cloak.triangles.length/3;
         makeAtlas();
+        baseBodyTexture=character.texture;
         foreach (slot,item; outfit) if (item)
         {
             try
             {
+                foreach(ref attachment;item.attachments)
+                {
+                    auto drawable=new Weapon;
+                    drawable.setMesh(attachment.mesh);
+                    drawable.texture=attachment.color; drawable.textured=true;
+                    drawable.emission=attachment.glow;
+                    addAttachment(drawable,attachment.socket);
+                }
                 switch (slot)
                 {
                 case capeSlot:
-                    cloak.setTexture(asset(item.stage,buildPath("Item","ObjectComponents","Cape",item.cape~".blp")));
+                    if(item.capeTexture.loaded) { cloak.texture=item.capeTexture; cloak.textured=true; }
+                    else cloak.setTexture(asset(item.stage,buildPath("Item","ObjectComponents","Cape",item.cape~".blp")));
                     break;
                 case headSlot:
                     if (item.model[0].length) attach(item,"Head",stripExtension(item.model[0])~"_"~raceCodes[race]~(sex ? "F" : "M"),11);
@@ -275,6 +328,32 @@ class ArmorScene
             catch (Exception e) { missing~=e.msg; }
         }
         surface=new BodySurface(bind,character.triangles);
+    }
+
+    void previewBodyBake(ref Mesh garment, Bytes tex, const(size_t)[] regionIds, double reach)
+    {
+        import baking : bakeRegion;
+        enum size=256*previewTexelScale;
+        auto atlas=new ubyte[size*size*4];
+        foreach(y;0..size) foreach(x;0..size)
+        {
+            auto at=4*(y*size+x);
+            atlas[at..at+4]=baseBodyTexture.sample((x+0.5)/size,(y+0.5)/size)[];
+        }
+        foreach(id;regionIds)
+        {
+            auto region=regions[id].scaled(previewTexelScale);
+            auto tile=Diffuse.fromBLP(bakeRegion(garment,tex,model,skin,regions[id],null,
+                bodySections,null,reach,true,true,true,previewTexelScale));
+            foreach(y;0..region.h) foreach(x;0..region.w)
+            {
+                auto p=tile.sample((x+0.5)/region.w,(y+0.5)/region.h);
+                if (!p[3]) continue;
+                auto at=4*((region.y+y)*size+region.x+x);
+                atlas[at..at+4]=p[];
+            }
+        }
+        character.texture=Diffuse.fromBLP(rawBLP(size,size,atlas));
     }
 
     void pose(uint time,bool check)

@@ -28,6 +28,27 @@ private Bytes block(Bytes file, size_t pointer, size_t base, uint stride)
     return span(tail, off, count * stride);
 }
 
+// Character bind pivots are stored in native M3 (Y-up) coordinates.
+struct M3Bone
+{
+    short key, parent;
+    Vec3 position;
+}
+
+M3Bone[] m3BindBones(Bytes file)
+{
+    auto rows = block(file, 0x180, 0x630, 352);
+    auto bones = new M3Bone[rows.length / 352];
+    foreach (i, ref bone; bones)
+    {
+        auto row = rows[i * 352 .. $];
+        bone.key = number!short(row, 0);
+        bone.parent = number!short(row, 4);
+        foreach (j; 0 .. 3) bone.position[j] = number!float(row, 0x150 + 4*j);
+    }
+    return bones;
+}
+
 private struct Geometry
 {
     Bytes header, vertices, indices, sections;
@@ -56,6 +77,36 @@ private Geometry geometry(Bytes file)
     g.indices = payload(0x70, 1);
     g.sections = payload(0x80, 112);
     return g;
+}
+
+// Resolve local skin-palette indices for anatomical measurements on M3 bodies.
+short[] dominantBones(Bytes file, size_t section)
+{
+    auto g=geometry(file);
+    auto h=g.header;
+    if((number!ushort(h,0x1e)&0x30)!=0x30 || h[0x24]!=4 || h[0x25]!=4) return null;
+    auto row=span(g.sections,section*112,112);
+    auto stride=number!ushort(h,0x1c);
+    auto indexOffset=h[0x2f], weightOffset=h[0x30];
+    enforce(indexOffset+4<=stride && weightOffset+4<=stride,"Invalid M3 skin stride");
+    auto first=number!uint(row,4), count=number!uint(row,12);
+    auto verts=span(g.vertices,ulong(first)*stride,ulong(count)*stride);
+    auto lookup=block(file,0x1b0,0x630,2);
+    auto palette=span(lookup,2UL*number!ushort(row,16),2UL*number!ushort(row,18));
+    auto result=new short[count];
+    foreach(i,ref bone;result)
+    {
+        auto vertex=verts[i*stride..$];
+        ubyte weight=0;
+        bone=-1;
+        foreach(j;0..4)
+            if(vertex[weightOffset+j]>weight)
+            {
+                weight=vertex[weightOffset+j];
+                bone=number!short(palette,2UL*vertex[indexOffset+j]);
+            }
+    }
+    return result;
 }
 
 size_t sectionCount(Bytes file)
@@ -144,7 +195,15 @@ Mesh readMesh(Bytes file, size_t section, float scale)
         idx = number!ushort(indices, i * 2);
         enforce(idx < nv, "Index outside selected mesh");
     }
-    foreach (face; 0 .. ni / 3)
+    rebuildNormals(m);
+    return m;
+}
+
+// Recompute surface normals after fitting changes the shape of the mesh.
+void rebuildNormals(ref Mesh m)
+{
+    foreach(ref v;m.vertices) v.normal[]=0;
+    foreach (face; 0 .. m.indices.length / 3)
     {
         auto ids = m.indices[3 * face .. 3 * face + 3];
         auto a = m.vertices[ids[0]].position, b = m.vertices[ids[1]].position, c = m.vertices[ids[2]].position;
@@ -163,5 +222,75 @@ Mesh readMesh(Bytes file, size_t section, float scale)
         if (length > 0) v.normal[] /= length;
         else v.normal = [0f,0f,1f];
     }
-    return m;
+}
+
+// Combine mesh sections that share a single armor atlas for projection.
+Mesh readBakeMeshes(Bytes file, size_t[] sections, float scale=1)
+{
+    Mesh result;
+    bool[size_t] seen;
+    foreach (section; sections)
+    {
+        enforce(section !in seen, "Repeated bake mesh");
+        seen[section]=true;
+        auto piece=readMesh(file,section,scale);
+        auto start=result.vertices.length;
+        enforce(start+piece.vertices.length<=ushort.max,"Combined armor exceeds the index range");
+        result.vertices~=piece.vertices;
+        foreach (index;piece.indices) result.indices~=cast(ushort)(start+index);
+    }
+    enforce(result.indices.length,"No meshes selected");
+    return result;
+}
+
+// Texture selectors are per material, and each section references its own material.
+struct MaterialTextures { string color, normal; }
+
+MaterialTextures sectionTextures(Bytes file, size_t section, string[] paths)
+{
+    auto g = geometry(file);
+    auto id = number!ushort(g.sections, section*112 + 0x16);
+    auto materials = block(file, 0x1f0, 0x630, 48);
+    if (id >= materials.length/48) return MaterialTextures.init;
+    auto start = cast(size_t)(materials.ptr-file.ptr);
+    auto desc = block(file, start + 48*id + 32, start + materials.length, 296);
+    if (!desc.length) return MaterialTextures.init;
+    auto a = number!ushort(desc, 0), b = number!ushort(desc, 2);
+    return MaterialTextures(a < paths.length ? paths[a] : null, b < paths.length ? paths[b] : null);
+}
+
+// Store a fitted copy in the original M3 vertex encoding. All UVs, source
+// indices and section numbers are retained for the existing CLI.
+ubyte[] fittedCopy(Bytes file, scope Vec3 delegate(Vec3) transform)
+{
+    import std.math : round;
+    auto g=geometry(file);
+    auto h=g.header;
+    auto stride=number!ushort(h,0x1c);
+    auto kind=h[0x20], pos=h[0x2b];
+    auto count=number!uint(h,0x18);
+    enforce((kind==1 || kind==2) && pos+(kind==1 ? 12 : 6)<=stride &&
+        ulong(count)*stride<=g.vertices.length,"Invalid fitted vertex stream");
+    auto result=file.dup;
+    size_t start=cast(size_t)(g.vertices.ptr-file.ptr)+pos;
+    foreach (i;0..count)
+    {
+        auto at=start+i*stride;
+        Vec3 xyz;
+        foreach(j;0..3) xyz[j]=kind==1 ? number!float(file,at+4*j) : number!short(file,at+2*j)/1024f;
+        auto p=transform([xyz[0],-xyz[2],xyz[1]]);
+        xyz=[p[0],p[2],-p[1]];
+        foreach(j;0..3)
+        {
+            enforce(xyz[j].isFinite,"Nonfinite fitted vertex");
+            if (kind==1) put(result,at+4*j,xyz[j]);
+            else
+            {
+                auto packed=round(xyz[j]*1024f);
+                enforce(packed>=short.min && packed<=short.max,"Fitted vertex exceeds M3 bounds");
+                put(result,at+2*j,cast(short)packed);
+            }
+        }
+    }
+    return result;
 }

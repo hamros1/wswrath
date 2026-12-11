@@ -9,6 +9,11 @@ struct Region
 {
     string key, folder;
     int x, y, w, h; // rectangles in the 256-unit Wrath character atlas
+
+    Region scaled(int factor) const
+    {
+        return Region(key,folder,x*factor,y*factor,w*factor,h*factor);
+    }
 }
 
 immutable Region[] regions = [

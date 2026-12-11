@@ -4,7 +4,7 @@ import binaryio;
 import mesh : Mesh, Vec3;
 import std.algorithm : max, min, swap;
 import std.exception : enforce;
-import std.math : isFinite, sqrt;
+import std.math : abs, atan2, cos, isFinite, sin, sqrt;
 
 Bytes skinArray(Bytes skin, uint offset, uint stride)
 {
@@ -92,6 +92,83 @@ private Frame frame(const(Vec3)[] points, const(size_t)[] ids)
     return f;
 }
 
+// Principal axes are measured in the original bind space. Both weapon formats
+// commonly place the grip near their local origin, including when their long
+// axes and the planes of their blades are different.
+private Frame weaponFrame(const(Vec3)[] points)
+{
+    enforce(points.length,"Empty weapon mesh");
+    V mean=[0,0,0];
+    foreach(p;points) foreach(i;0..3) mean[i]+=p[i];
+    mean[]/=cast(double)points.length;
+    V[3] covariance=[[0,0,0],[0,0,0],[0,0,0]];
+    foreach(p;points) foreach(i;0..3) foreach(j;0..3)
+        covariance[i][j]+=(p[i]-mean[i])*(p[j]-mean[j]);
+    V[3] eigen=[[1,0,0],[0,1,0],[0,0,1]];
+    // Jacobi diagonalization of the symmetric 3x3 covariance matrix.
+    foreach(sweep;0..12) foreach(i;0..2) foreach(j;i+1..3)
+    {
+        auto off=covariance[i][j];
+        if(abs(off)<1e-14*(1+abs(covariance[i][i])+abs(covariance[j][j]))) continue;
+        auto angle=0.5*atan2(2*off,covariance[i][i]-covariance[j][j]);
+        auto c=cos(angle), s=sin(angle);
+        foreach(k;0..3)
+        {
+            auto a=covariance[k][i], b=covariance[k][j];
+            covariance[k][i]=c*a+s*b; covariance[k][j]=c*b-s*a;
+            a=eigen[i][k]; b=eigen[j][k];
+            eigen[i][k]=c*a+s*b; eigen[j][k]=c*b-s*a;
+        }
+        foreach(k;0..3)
+        {
+            auto a=covariance[i][k], b=covariance[j][k];
+            covariance[i][k]=c*a+s*b; covariance[j][k]=c*b-s*a;
+        }
+    }
+    int[3] order=[0,1,2];
+    foreach(i;0..2) foreach(j;i+1..3)
+        if(covariance[order[j]][order[j]]>covariance[order[i]][order[i]]) swap(order[i],order[j]);
+    Frame f;
+    foreach(i;0..2)
+    {
+        auto axis=eigen[order[i]];
+        size_t major;
+        foreach(j;1..3) if(abs(axis[j])>abs(axis[major])) major=j;
+        if(axis[major]<0) axis[] *= -1;
+        if(axis[major]>0.98) { axis[]=0; axis[major]=1; }
+        if(i)
+        {
+            auto projection=dot(axis,f.axes[0]);
+            axis[]-=projection*f.axes[0][];
+            axis[]/=sqrt(dot(axis,axis));
+        }
+        f.axes[i]=axis;
+    }
+    auto longAxis=f.axes[0];
+    double low=double.infinity,high=-double.infinity;
+    foreach(p;points)
+    {
+        auto along=dot(longAxis,[double(p[0]),double(p[1]),double(p[2])]);
+        low=min(low,along); high=max(high,along);
+    }
+    f.size=high-low;
+    enforce(f.size>0 && f.size.isFinite,"Cannot orient a weapon with zero extent");
+    if(-low>high+0.02*f.size) f.axes[0][] *= -1;
+    f.axes[2]=cross(f.axes[0],f.axes[1]);
+    f.origin[] = 0;
+    foreach(axis;f.axes)
+    {
+        low=double.infinity; high=-double.infinity;
+        foreach(p;points)
+        {
+            auto along=dot(axis,[double(p[0]),double(p[1]),double(p[2])]);
+            low=min(low,along); high=max(high,along);
+        }
+        f.origin[]+=axis[]*((low+high)*0.5);
+    }
+    return f;
+}
+
 // A similarity transform between two bind-pose frames. Positions use translation
 // and uniform scale. Unit normals only rotate.
 struct RigidFit
@@ -139,6 +216,29 @@ struct RigidFit
     }
 }
 
+RigidFit weaponAlignment(const(Vec3)[] source,const(Vec3)[] donor,const(size_t)[] ids=null,
+                         bool flipTip=false,bool flipFace=false)
+{
+    enforce(!ids.length || ids.length==6,"Expected six weapon landmarks");
+    if(ids.length) return RigidFit(source,ids[0..3],donor,ids[3..6]);
+    RigidFit fit;
+    fit.src=weaponFrame(source);
+    fit.dst=weaponFrame(donor);
+    if(flipTip) { fit.dst.axes[0][] *= -1; fit.dst.axes[2][] *= -1; }
+    if(flipFace) { fit.dst.axes[1][] *= -1; fit.dst.axes[2][] *= -1; }
+    fit.scale=fit.dst.size/fit.src.size;
+    return fit;
+}
+
+void applyFit(ref Mesh mesh,RigidFit fit)
+{
+    foreach(ref v;mesh.vertices)
+    {
+        v.position=fit.position(v.position);
+        v.normal=fit.normal(v.normal);
+    }
+}
+
 // Transform in attachment-local space. The first landmark is the pivot, the
 // second fixes scale and direction, and the third fixes roll around that line.
 double fitRigid(ref Mesh mesh, const(Vec3)[] donor, const(size_t)[] ids, bool mirrorY)
@@ -156,10 +256,6 @@ double fitRigid(ref Mesh mesh, const(Vec3)[] donor, const(size_t)[] ids, bool mi
             swap(mesh.indices[i+1], mesh.indices[i+2]);
     }
     auto fit = RigidFit(meshPositions(mesh), ids[0 .. $/2], donor, ids[$/2 .. $]);
-    foreach (ref v; mesh.vertices)
-    {
-        v.position = fit.position(v.position);
-        v.normal = fit.normal(v.normal);
-    }
+    applyFit(mesh,fit);
     return fit.scale;
 }

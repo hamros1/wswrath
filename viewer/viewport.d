@@ -2,6 +2,7 @@ module viewport;
 
 import mesh : Vec3;
 import scene;
+import materials : glowOpacity;
 import std.algorithm : clamp, min, max;
 import std.math : cos, sin, sqrt, abs, floor, ceil, PI;
 
@@ -99,7 +100,7 @@ class Viewport
         for (int y = (h/2)%32; y < h; y += 32) pixels[y*w .. (y+1)*w] = 0xff1e2b3a;
     }
 
-    void drawModel(Weapon model, uint tint)
+    void drawModel(Weapon model, uint tint, double seconds = 0)
     {
         int w = width, h = height;
         points.length = model.positions.length;
@@ -118,6 +119,30 @@ class Viewport
             auto ny = (b.z-a.z)*(c.x-a.x)-(b.x-a.x)*(c.z-a.z);
             auto length = sqrt(nx*nx+ny*ny+det*det);
             auto light = 0.44 + 0.56*abs((-0.32*nx-0.42*ny+0.846*det)/length);
+            double tLight, bLight, nLight;
+            bool mapped = model.normalMap.loaded && model.textured;
+            if (mapped)
+            {
+                auto uv0=model.uv[ids[0]], uv1=model.uv[ids[1]], uv2=model.uv[ids[2]];
+                auto du1=uv1[0]-uv0[0], du2=uv2[0]-uv0[0], dv1=uv1[1]-uv0[1], dv2=uv2[1]-uv0[1];
+                auto uvDet=du1*dv2-du2*dv1;
+                // The projected Z axis is in the same units as X and Y.
+                auto nz=-det;
+                auto tx=(b.x-a.x)*dv2-(c.x-a.x)*dv1, ty=(b.y-a.y)*dv2-(c.y-a.y)*dv1;
+                auto tz=(b.z-a.z)*dv2-(c.z-a.z)*dv1, len=sqrt(tx*tx+ty*ty+tz*tz);
+                mapped = len > 1e-8 && abs(uvDet)>1e-10;
+                if (mapped)
+                {
+                    auto sign=uvDet<0 ? -1.0 : 1.0;
+                    tx*=sign/len; ty*=sign/len; tz*=sign/len;
+                    auto bx=(ny*tz-nz*ty)*sign/length, by=(nz*tx-nx*tz)*sign/length;
+                    auto bz=(nx*ty-ny*tx)*sign/length;
+                    tLight=-0.32*tx-0.42*ty-0.846*tz;
+                    bLight=-0.32*bx-0.42*by-0.846*bz;
+                    nLight=(-0.32*nx-0.42*ny-0.846*nz)/length;
+                }
+            }
+            double glow = model.emission.loaded ? glowOpacity(seconds) : 0;
             foreach (y; y0 .. y1) foreach (x; x0 .. x1)
             {
                 auto i = size_t(y)*w+x;
@@ -128,15 +153,32 @@ class Viewport
                 auto z = a.z*u+b.z*v+c.z*s;
                 if (z <= depth[i]) continue;
                 uint r = tint>>16, g = (tint>>8)&255, blue = tint&255;
+                auto shade = light;
                 if (model.textured)
                 {
                     auto uv0 = model.uv[ids[0]], uv1 = model.uv[ids[1]], uv2 = model.uv[ids[2]];
-                    auto texel = model.texture.sample(uv0[0]*u+uv1[0]*v+uv2[0]*s,
-                                                      uv0[1]*u+uv1[1]*v+uv2[1]*s);
+                    auto tu = uv0[0]*u+uv1[0]*v+uv2[0]*s, tv = uv0[1]*u+uv1[1]*v+uv2[1]*s;
+                    auto texel = model.texture.sample(tu,tv);
+                    if (mapped)
+                    {
+                        auto n = model.normalMap.sample(tu,tv);
+                        // Armor normal tiles pack their two tangent components in red and alpha.
+                        auto xNormal = (n[2]-127.5)/127.5, yNormal = (n[3]-127.5)/127.5;
+                        auto zNormal = sqrt(max(0.0, 1-xNormal*xNormal-yNormal*yNormal));
+                        shade = 0.44 + 0.56*min(1.0,abs(tLight*xNormal+bLight*yNormal+nLight*zNormal));
+                    }
                     r = texel[2]; g = texel[1]; blue = texel[0];
+                    if (glow)
+                    {
+                        auto em = model.emission.sample(tu,tv);
+                        r = cast(uint)min(255.0,r*shade + glow*em[2]);
+                        g = cast(uint)min(255.0,g*shade + glow*em[1]);
+                        blue = cast(uint)min(255.0,blue*shade + glow*em[0]);
+                        shade = 1;
+                    }
                 }
-                pixels[i] = 0xff000000 | (cast(uint)(r*light)<<16) |
-                            (cast(uint)(g*light)<<8) | cast(uint)(blue*light);
+                pixels[i] = 0xff000000 | (cast(uint)(r*shade)<<16) |
+                            (cast(uint)(g*shade)<<8) | cast(uint)(blue*shade);
                 depth[i] = z;
                 faceAt[i] = cast(int)t;
             }
