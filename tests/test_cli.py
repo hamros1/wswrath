@@ -1,0 +1,219 @@
+"""Generate original fixtures and exercise the compiled D executable."""
+import hashlib
+import lzma
+import os
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+import unittest
+import zlib
+
+CLI = Path(__file__).resolve().parents[1] / "bin" / "wswrath"
+
+
+def write_at(buffer, position, fmt, *values):
+    struct.pack_into("<" + fmt, buffer, position, *values)
+
+
+def u32(buffer, position):
+    return struct.unpack_from("<I", buffer, position)[0]
+
+
+def model_fixture(packed=False):
+    # The second section has local indices and starts halfway into both streams.
+    stride = 10 if packed else 16
+    geom = 0x630
+    base = geom + 0xd0
+    vertices = 6 * stride
+    indices = vertices
+    meshes = indices + 12
+    data = bytearray(base + meshes + 224)
+    write_at(data, 0, "4sI", b"LDOM", 100)
+    write_at(data, 0x250, "QQ", 1, 0)
+    write_at(data, geom + 24, "IHH", 6, stride, 0x101)
+    data[geom+32] = 2 if packed else 1
+    data[geom+40] = 5
+    data[geom+51] = stride - 4
+    write_at(data, geom+56, "QQ", vertices, 0)
+    write_at(data, geom+104, "IBB", 6, 2, 1)
+    write_at(data, geom+112, "QQ", 12, indices)
+    write_at(data, geom+128, "QQ", 2, meshes)
+    for i, xyz in enumerate([(0,0,0), (1,0,0), (0,1,0)] * 2):
+        point = list(xyz)
+        if i >= 3:
+            point[0] += 2
+        if packed:
+            write_at(data, base+i*stride, "3h", *(v*1024 for v in point))
+        else:
+            write_at(data, base+i*stride, "3f", *point)
+        write_at(data, base+(i+1)*stride-4, "2e", xyz[0], xyz[1])
+    write_at(data, base+indices, "6H", 0,1,2,0,1,2)
+    for i in range(2):
+        write_at(data, base+meshes+i*112, "4I", i*3, i*3, 3, 3)
+    return data
+
+
+def texture_fixture(fmt):
+    data = bytearray(112)
+    write_at(data, 0, "8I", 0x474658, 3, 8, 8, 1, 1, 4, fmt)
+    small, large = (64,256) if fmt == 0 else (8,32) if fmt == 13 else (16,64)
+    tiny, mid = (4,16) if fmt == 0 else (small,small)
+    return data + bytes([7])*tiny + bytes([11])*mid + bytes([17])*small + bytes([69])*large, small, large
+
+
+def pack_fixture(records):
+    payload = bytearray(0x230)
+    offsets = [(0,0)]
+    for record in records:
+        offsets.append((len(payload), len(record)))
+        payload.extend(record)
+    table_at = len(payload)
+    for start, size in offsets:
+        payload.extend(struct.pack("<QQ", start, size))
+    write_at(payload, 0, "4sI", b"KCAP",1)
+    write_at(payload, 0x218, "QI", table_at, len(offsets))
+    write_at(payload, 0x228, "Q", 1)
+    return payload
+
+
+class ExportTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def cli(self, *args, ok=True):
+        result = subprocess.run([CLI, *map(str,args)], cwd=self.root, capture_output=True)
+        self.assertEqual(result.returncode == 0, ok, result.stderr)
+        return result.stdout
+
+    def test_pipeline(self):
+        for packed in (True,False):
+            (self.root/"test.m3").write_bytes(model_fixture(packed))
+            (self.root/"color.tex").write_bytes(texture_fixture(0)[0])
+            self.assertIn(b"mesh 1", self.cli("inspect","test.m3"))
+            stage = "stage" + str(packed)
+            self.cli("weapon", "test.m3", "color.tex", stage, "Probe", 1, 2)
+            assets = self.root/stage/"Item/ObjectComponents/Weapon"
+            m = (assets/"Probe.m2").read_bytes()
+            s = (assets/"Probe00.skin").read_bytes()
+            self.assertEqual(m[:8], b"MD20\x08\x01\0\0")
+            count, pos = struct.unpack_from("<2I",m,0x3c)
+            self.assertEqual(count,3)
+            self.assertEqual(struct.unpack_from("<3f",m,pos),(4,0,0))
+            self.assertEqual(struct.unpack_from("<3f",m,pos+96),(4,0,2))
+            self.assertEqual(struct.unpack_from("<3f",m,pos+20),(0,-1,0))
+            self.assertEqual(m[pos+12:pos+16],bytes([255,0,0,0]))
+            weight = u32(m,0x5c)
+            weight_keys = u32(m, weight+16)
+            self.assertEqual(struct.unpack_from("<h",m,u32(m,weight_keys+4))[0],32767)
+            self.assertEqual(struct.unpack_from("<H",m,u32(m,0x94))[0],0)
+            self.assertEqual(s[:4],b"SKIN")
+            self.assertEqual(struct.unpack_from("<3H",s,u32(s,16)),(0,1,2))
+            texrecord = u32(m,0x54)
+            texpath = u32(m,texrecord+12)
+            self.assertEqual(m[texpath:].split(b'\0')[0], b'Item\\ObjectComponents\\Weapon\\Probe.blp')
+            self.cli("weapon","test.m3","color.tex",stage,"Probe",ok=False)
+        dbdir = self.root/stage/"DBFilesClient"
+        dbdir.mkdir()
+        original = bytearray(121)
+        write_at(original,0,"4s4I",b"WDBC",1,25,100,1)
+        write_at(original,20,"I",123)
+        (self.root/"base.dbc").write_bytes(original)
+        target = dbdir/"ItemDisplayInfo.dbc"
+        self.cli("display","base.dbc",123,987,"Probe",target)
+        dbc = target.read_bytes()
+        self.assertEqual(dbc[20:120], original[20:120])
+        self.assertEqual((u32(dbc,120),dbc[220+u32(dbc,124):]),(987,b"Probe.mdx\0"))
+        self.cli("display",target,123,987,"Probe","bad.dbc",ok=False)
+        self.cli("pack",stage,"test.mpq")
+        self.cli("pack",stage,"second.mpq")
+        mpq = (self.root/"test.mpq").read_bytes()
+        self.assertEqual(mpq[:4],b"MPQ\x1a")
+        self.assertEqual(u32(mpq,8),len(mpq))
+        self.assertEqual(mpq,(self.root/"second.mpq").read_bytes())
+        if "SMPQ" in os.environ:
+            out = self.root/"unpacked"
+            out.mkdir()
+            subprocess.run([os.environ["SMPQ"],"-x",self.root/"test.mpq"],cwd=out,check=True)
+            for original in (self.root/stage).rglob("*"):
+                if original.is_file():
+                    self.assertEqual((out/original.relative_to(self.root/stage)).read_bytes(),original.read_bytes())
+
+    def test_texture_formats_and_invalid_inputs(self):
+        for fmt in (0,13,14,15):
+            image, small, large = texture_fixture(fmt)
+            (self.root/"test.tex").write_bytes(image)
+            out = self.root/f"{fmt}.blp"
+            self.cli("texture","test.tex",out)
+            blp = out.read_bytes()
+            self.assertEqual(blp[:4],b"BLP2")
+            self.assertEqual(struct.unpack_from("<2I",blp,84),(large,small))
+            self.assertEqual(blp[1172:1172+large+small],bytes([69])*large + bytes([17])*small)
+            self.assertEqual(blp[11],1)
+            self.assertEqual(u32(blp,32)+u32(blp,96),len(blp))
+        partial = bytearray(image)
+        write_at(partial,24,"I",2)
+        del partial[112:112+small*2]
+        (self.root/"partial.tex").write_bytes(partial)
+        self.cli("texture","partial.tex","partial.blp")
+        blp = (self.root/"partial.blp").read_bytes()
+        self.assertEqual((blp[11],u32(blp,24),blp[1172:]),(0,0,bytes([69])*large))
+        for data in (image[:-1],bytes(112)):
+            (self.root/"bad.tex").write_bytes(data)
+            self.cli("texture","bad.tex","bad.blp",ok=False)
+            self.assertFalse((self.root/"bad.blp").exists())
+        bad = model_fixture()
+        write_at(bad,0x630+0xd0+96,"H",99)
+        (self.root/"bad.m3").write_bytes(bad)
+        self.cli("weapon","bad.m3","test.tex","badstage","Probe",ok=False)
+        self.assertFalse((self.root/"badstage").exists())
+
+
+    def test_jpeg_family(self):
+        # Original 8x8 grayscale ramp. Reference pixels decoded independently
+        # with libjpeg, using its baseline Q50 quantization and Huffman tables.
+        entropy = bytes.fromhex("cad3adba715f")
+        reference = bytes.fromhex("1e26323c46515c64242c37424b5662692b333e49535d69713139444f59636f76363d49535d68737b3b434f59636e7981434a56616a75808848505b66707a868e")
+        for mode, side in [(0,16),(1,8),(2,8)]:
+            data = bytearray(112)
+            write_at(data,0,"10I",0x474658,3,side,side,1,1,1,0,1,mode)
+            for i, value in enumerate([255,30,40,50] if mode == 1 else [100,0,0,255]):
+                write_at(data,40+3*i,"3B",50,1,value)
+            write_at(data,52,"II",1,0)
+            (self.root/"sample.tex").write_bytes(data)
+            self.cli("texture","sample.tex",f"mode{mode}.blp")
+            pixels = (self.root/f"mode{mode}.blp").read_bytes()[1172:]
+            color = bytes([50,40,30,255] if mode == 1 else [100,100,100,255])
+            self.assertEqual(pixels,color*(side*side))
+        # Nonconstant red channel in plain four-channel mode.
+        write_at(data,36,"I",1)
+        for i,value in enumerate([255,0,10,20]):
+            write_at(data,40+3*i,"3B",50,i != 1,value)
+        write_at(data,56,"I",len(entropy))
+        (self.root/"gradient.tex").write_bytes(data+entropy)
+        self.cli("texture","gradient.tex","gradient.blp")
+        pixels = (self.root/"gradient.blp").read_bytes()[1172:]
+        self.assertEqual(pixels[3::4],bytes([255])*64)
+        self.assertTrue(all(abs(a-b) <= 1 for a,b in zip(pixels[2::4],reference)))
+
+    def test_archive_codecs(self):
+        original = b"Original fixture data. "*80
+        alone = lzma.compress(original, format=lzma.FORMAT_ALONE)
+        for codec, encoded in [(0,original),(1,original),(3,zlib.compress(original)),(5,alone[:5]+alone[13:])]:
+            key = hashlib.sha1(encoded).digest()
+            row = struct.pack("<IIQQQ20sI", 0,codec,0,len(original),len(encoded),key,0)
+            directory = struct.pack("<II",0,1)+row+b"Test.bin\0"
+            idx = pack_fixture([struct.pack("<4sIII",b"XDIA",1,0,2),directory])
+            arc = pack_fixture([struct.pack("<4sIII",b"CRAA",2,1,2),
+                struct.pack("<I20sQ",3,key,len(encoded)),encoded])
+            (self.root/"client.index").write_bytes(idx)
+            (self.root/"client.archive").write_bytes(arc)
+            self.assertEqual(self.cli("list","client.index").strip(),b"Test.bin")
+            self.cli("extract","client.index","client.archive","TEST.bin",str(codec))
+            self.assertEqual((self.root/str(codec)).read_bytes(),original)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,7 @@
+{
+    "name": "wildstar-to-wrath",
+    "description": "Rigid WildStar mesh and texture tools for WoW build 12340",
+    "targetType": "executable",
+    "targetName": "wswrath",
+    "targetPath": "bin"
+}
