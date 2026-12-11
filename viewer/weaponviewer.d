@@ -1,6 +1,6 @@
 module weaponviewer;
 
-import nativegui, scene, viewport;
+import nativegui, scene, viewport, viewcontrols, armorwindow, armorscene, characterlibrary;
 import std.algorithm : clamp, endsWith, min;
 import std.conv : to;
 import std.exception : enforce;
@@ -12,35 +12,8 @@ import std.process : escapeShellCommand;
 import std.stdio : writeln, stderr;
 import std.string : fromStringz, toStringz, toLower, split;
 
-enum usage = "wswrath-viewer [CUSTOM.m3|CUSTOM.m2 DONOR.m2] [--mesh=N] [--scale=S] [--texture=FILE.tex|FILE.blp] [--anchors=S0,S1,S2,D0,D1,D2]";
+enum usage = "wswrath-viewer --armor [--characters=ROOT] [--stage=STAGE --slot=Helmet --display=ID]\nwswrath-viewer --prepare-characters CLIENT_DATA [NEW_LIBRARY]\nwswrath-viewer [CUSTOM.m3|CUSTOM.m2 DONOR.m2] [--mesh=N] [--scale=S] [--texture=FILE.tex|FILE.blp] [--anchors=S0,S1,S2,D0,D1,D2]";
 private App app;
-
-private void on(Widget widget, string signal, Callback fn, int tag = 0)
-{
-    g_signal_connect_data(widget, signal.toStringz, fn, cast(void*)cast(size_t)tag, null, 0);
-}
-
-private int tag(void* data) { return cast(int)cast(size_t)data; }
-private Widget box(int axis, int gap) { return gtk_box_new(axis,gap); }
-private void add(Widget parent, Widget child, bool expand = false)
-{
-    gtk_box_pack_start(parent,child,expand,expand,0);
-}
-
-private Widget label(string text, string name = "")
-{
-    auto w = gtk_label_new(text.toStringz);
-    gtk_label_set_xalign(w,0);
-    gtk_widget_set_name(w,name.toStringz);
-    return w;
-}
-
-private Widget button(string text, Callback fn, int id = 0)
-{
-    auto w = gtk_button_new_with_label(text.toStringz);
-    on(w,"clicked",fn,id);
-    return w;
-}
 
 class App
 {
@@ -68,26 +41,13 @@ class App
         gtk_window_set_title(window,"Weapon fitting · WildStar to Wrath");
         gtk_window_set_default_size(window,1100,650);
         on(window,"destroy",cast(Callback)&quit);
-        auto provider = gtk_css_provider_new();
-        enum css = q"CSS
-window { background: #edf1f3; color: #172738; }
-label { color: #273c49; }
-#heading { font-size: 24px; font-weight: bold; color: #172738; }
-#paneTitle { font-size: 16px; font-weight: bold; }
-#file { color: #4a6270; }
-#status { font-weight: bold; }
-#current, #current label { background: #12645c; color: white; border-color: #12645c; text-shadow: none; }
-button { padding: 5px 12px; }
-CSS";
-        gtk_css_provider_load_from_data(provider,css.ptr,css.length,null);
-        gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),provider,600);
-        g_object_unref(provider);
         auto root = box(1,10);
         gtk_container_set_border_width(root,16);
         gtk_container_add(window,root);
         auto header = box(0,8);
         add(root,header);
         add(header,label("Weapon fitting","heading"),true);
+        add(header,button("Armor preview…",cast(Callback)&openArmor));
         add(header,button("Reset view",cast(Callback)&resetCamera));
         copy = button("Copy CLI fit",cast(Callback)&copyFit);
         add(header,copy);
@@ -278,6 +238,7 @@ private void marker(Cairo cr, Point p, string text, bool socket)
     cairo_show_text(cr,text.toStringz);
 }
 
+extern(C) private void openArmor(Widget,void*) { showArmor(false,defaultLibrary()); }
 extern(C) private void quit(Widget,void*) { gtk_main_quit(); }
 extern(C) private int draw(Widget,Cairo cr,void* data) { app.paint(tag(data),cr); return 1; }
 extern(C) private void chooseStep(Widget,void* data) { app.session.active = tag(data); app.update(); }
@@ -451,6 +412,28 @@ int main(string[] args)
 {
     try
     {
+        if (args.length>=2 && args[1]=="--prepare-characters")
+        {
+            enforce(args.length==3 || args.length==4,usage);
+            auto root=args.length==4 ? args[3] : defaultLibrary();
+            prepareCharacters(args[2],root);
+            writeln("Character library ready at ",root);
+            return 0;
+        }
+        if (args.length>=2 && args[1]=="--armor")
+        {
+            string library=defaultLibrary(),stage,slot="Helmet";
+            int displayId;
+            args=args[1..$];
+            getopt(args,config.caseSensitive,"characters",&library,"stage",&stage,"slot",&slot,"display",&displayId);
+            enforce(args.length==1 && displayId>=0 && (!displayId || stage.length),usage);
+            auto slotId = armorSlot(slot);
+            enforce(gtk_init_check(null,null)!=0,"Cannot open a GTK display");
+            applyViewerStyle();
+            showArmor(true,library,stage,displayId,slotId);
+            gtk_main();
+            return 0;
+        }
         string texture, anchors;
         size_t section = 0;
         float scale = 1;
@@ -458,6 +441,7 @@ int main(string[] args)
         getopt(args,config.caseSensitive,"mesh",&section,"scale",&scale,"texture",&texture,"anchors",&anchors);
         enforce(args.length==1 || args.length==3,usage);
         enforce(gtk_init_check(null,null)!=0,"Cannot open a GTK display");
+        applyViewerStyle();
         app = new App(section,scale);
         if (args.length==3) { app.open(0,args[1],texture); app.open(1,args[2]); }
         if (anchors !is null)

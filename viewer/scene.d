@@ -15,7 +15,7 @@ Bytes loadFile(string path)
 }
 
 // MPQ member names are case-insensitive, including on extraction to Linux.
-private string sibling(string path)
+string sibling(string path)
 {
     import std.file : dirEntries, SpanMode;
     if (exists(path)) return path;
@@ -37,6 +37,8 @@ class Weapon
     size_t section;
     float scale = 1;
     string textureFile;
+
+    this() {} // A drawable assembled from character sections.
 
     void setTexture(string input)
     {

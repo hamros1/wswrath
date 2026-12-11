@@ -39,6 +39,23 @@ bin/wswrath-viewer weapon.m3 Sword_2H_Claymore_A_01.m2 --mesh=0 --scale=1 --text
 
 The viewer shows bind-pose geometry and socket placement. Use the Wrath client to check animated enchant particles and the equipped weapon in motion.
 
+## Preview armor in motion
+
+Open **Armor preview…** in the weapon viewer or launch it directly with `bin/wswrath-viewer --armor`. The armor window reads the actual Wrath character mesh, skin weights, attachment sockets and animation tracks. It supports the male and female models of all ten playable races.
+
+On a new installation, prepare a character library once from your build-12340 client. The extraction command requires `smpq` on your path or the `SMPQ` environment variable pointing to its executable. It reads the client archives and writes the library to `~/.cache/wswrath/characters-12340` by default. A pre-extracted folder containing the same `Character/<Race>/<Sex>/` tree also works with **Character library…** or `--characters=ROOT`.
+
+```sh
+bin/wswrath-viewer --prepare-characters /path/to/WoW/Data
+bin/wswrath-viewer --armor --stage=stage --slot=Shoulders --display=990002
+```
+
+1. Choose **Staging folder…** and select the export root containing `DBFilesClient/ItemDisplayInfo.dbc` and the `Item` tree. Pick the equipment slot, enter the item's **display ID**, and click **Equip**. Repeat to layer an outfit. The outfit stays equipped when you switch race or model.
+2. Select idle, walk, run, one-handed attack or two-handed attack and click **Play**. Drag the timeline to pause on a pose. Drag the character to orbit, middle-drag to pan and scroll to zoom.
+3. Enable **Highlight intersections** to outline armor triangles crossing the visible character surface in red. The count updates with the pose. Inspect nearby frames and other angles, especially at the shoulder and wrist. Fully enclosed pieces, contact between armor pieces, and hair or facial customization need a separate visual check.
+
+Helmets use the staged variant for the selected race and sex. Shoulders, shields and held off-hands follow their character sockets. Painted clothing is composited onto a neutral body texture using the staged male, female or universal regions. Robes and capes use the character's animated garment sections. The intersection check covers rigid pieces and capes. Painted layers share the character surface. The preview uses the character's skeletal animation and has no separate cloth simulation.
+
 ## Export and package a weapon
 
 The paths and numeric IDs below are examples. Substitute the two archive paths you found above, an existing weapon donor display in your active DBC, and an unused display ID. For a layered client, export the effective build-12340 `DBFilesClient/ItemDisplayInfo.dbc` from its MPQs, including any previously installed custom appearances.
@@ -218,3 +235,5 @@ The Linux viewer integration test launches a private X server, picks vertices in
 - [Build-specific ItemDisplayInfo schema](https://github.com/wowdev/WoWDBDefs/blob/master/definitions/ItemDisplayInfo.dbd)
 - [Character component folders and texture lookup](https://corepunch.github.io/open-realm/games/world-of-warcraft/m2-and-character-display/#component-texture-slots)
 - [MPQ format](https://www.zezula.net/en/mpq/mpqformat.html)
+
+The armor preview tests exercise pivot rotation, hierarchical transforms, skin weights and moving surface intersections. Run `python3 -m unittest discover -s tests -v` for the full suite. Set `WSWRATH_CHARACTERS` to a prepared character library to exercise all 20 character variants and all five motions.

@@ -77,6 +77,13 @@ class Viewport
     void render(Weapon model, int w, int h, bool donor)
     {
         if (!dirty && w == width && h == height) return;
+        begin(w,h);
+        if (!model) { points = null; return; }
+        drawModel(model,donor ? 0xc2b28d : 0x78c2d1);
+    }
+
+    void begin(int w, int h)
+    {
         dirty = false;
         width = w; height = h;
         projection = Projection(camera,w,h);
@@ -90,7 +97,11 @@ class Viewport
             for (int x = (w/2)%32; x < w; x += 32)
                 pixels[size_t(y)*w+x] = 0xff1e2b3a;
         for (int y = (h/2)%32; y < h; y += 32) pixels[y*w .. (y+1)*w] = 0xff1e2b3a;
-        if (!model) { points = null; return; }
+    }
+
+    void drawModel(Weapon model, uint tint)
+    {
+        int w = width, h = height;
         points.length = model.positions.length;
         foreach (i, p; model.positions) points[i] = projection.project(p);
         for (size_t t = 0; t < model.triangles.length; t += 3)
@@ -116,7 +127,7 @@ class Viewport
                 if (min(u,v,s)<0) continue;
                 auto z = a.z*u+b.z*v+c.z*s;
                 if (z <= depth[i]) continue;
-                uint r = donor ? 194 : 120, g = donor ? 178 : 194, blue = donor ? 141 : 209;
+                uint r = tint>>16, g = (tint>>8)&255, blue = tint&255;
                 if (model.textured)
                 {
                     auto uv0 = model.uv[ids[0]], uv1 = model.uv[ids[1]], uv2 = model.uv[ids[2]];
