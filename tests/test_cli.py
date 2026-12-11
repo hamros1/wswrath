@@ -156,6 +156,57 @@ class ExportTests(unittest.TestCase):
                 if original.is_file():
                     self.assertEqual((out/original.relative_to(self.root/stage)).read_bytes(),original.read_bytes())
 
+    def test_shoulder_fit(self):
+        # The second source section maps to a triangle in the Wrath XY plane.
+        source = model_fixture()
+        for i, xyz in enumerate([(2,-1,-1), (3,-1,-1), (2,-1,-2)]):
+            write_at(source, 0x630+0xd0+(3+i)*16, "3f", *xyz)
+        (self.root/"source.m3").write_bytes(source)
+        (self.root/"color.tex").write_bytes(texture_fixture(0)[0])
+        donor = bytearray(304+3*48)
+        write_at(donor,0,"4sI",b"MD20",264)
+        write_at(donor,0x3c,"II",3,304)
+        targets = [(5,-2,7), (5,-2,10), (8,-2,7)]
+        for i, xyz in enumerate(targets):
+            write_at(donor,304+i*48,"3f",*xyz)
+        (self.root/"donor.m2").write_bytes(donor)
+        self.assertEqual(self.cli("points","source.m3",1).splitlines()[0],b"0 2 1 -1")
+        self.assertEqual(self.cli("points","donor.m2").splitlines()[2],b"2 8 -2 7")
+        fit = ("shoulder","source.m3","color.tex","donor.m2","stage")
+        assets = self.root/"stage/Item/ObjectComponents/Shoulder"
+        self.cli(*fit,"Left","--mesh=1","--anchors=0,1,2,0,1,2")
+        left = (assets/"Left.m2").read_bytes()
+        first = u32(left,0x40)
+        for i, target in enumerate(targets):
+            self.assertEqual(struct.unpack_from("<3f",left,first+48*i),target)
+            self.assertEqual(struct.unpack_from("<3f",left,first+48*i+20),(0,1,0))
+        self.assertIn(b"Item\\ObjectComponents\\Shoulder\\Left.blp\0",left)
+        self.cli(*fit,"Right","--mesh=1","--mirror-y")
+        right = (assets/"Right.m2").read_bytes()
+        first = u32(right,0x40)
+        for i, target in enumerate([(5,-0.5,8.5),(8,-0.5,8.5),(5,-3.5,8.5)]):
+            self.assertEqual(struct.unpack_from("<3f",right,first+48*i),target)
+        skin = (assets/"Right00.skin").read_bytes()
+        self.assertEqual(struct.unpack_from("<3H",skin,u32(skin,16)),(0,2,1))
+        for anchors in ("0,1,1,0,1,2", "0,1,2,0,1,4", "0,1,2"):
+            self.cli(*fit,"Bad","--anchors="+anchors,ok=False)
+        self.assertFalse((assets/"Bad.m2").exists())
+        (assets/"Taken.blp").write_bytes(b"existing")
+        self.cli(*fit,"Taken",ok=False)
+        self.assertEqual((assets/"Taken.blp").read_bytes(),b"existing")
+        self.assertFalse((assets/"Taken.m2").exists())
+        self.assertFalse((assets/"Taken00.skin").exists())
+        base = bytearray(121)
+        write_at(base,0,"4s4I",b"WDBC",1,25,100,1)
+        write_at(base,20,"I",1057)
+        (self.root/"base.dbc").write_bytes(base)
+        self.cli("shoulder-display","base.dbc",1057,990002,"Left","Right","pair.dbc","INV_Test")
+        dbc = (self.root/"pair.dbc").read_bytes()
+        strings = dbc[220:]
+        for field, expected in [(4,b"Left.mdx"),(8,b"Right.mdx"),(20,b"INV_Test")]:
+            self.assertEqual(strings[u32(dbc,120+field):].split(b"\0")[0],expected)
+        self.assertEqual(dbc[20:120],base[20:120])
+
     def test_texture_formats_and_invalid_inputs(self):
         for fmt in (0,13,14,15):
             image, small, large = texture_fixture(fmt)

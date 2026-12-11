@@ -3,9 +3,9 @@ module display;
 import binaryio;
 import std.exception : enforce;
 
-// Clone the active client's weapon display, including its icon and effects.
+// Clone the active client's equipment display, including its icon and effects.
 // Keep the full string table so every existing row retains its string offsets.
-ubyte[] addDisplay(Bytes file, uint donor, uint id, string model, string iconName = "")
+ubyte[] addDisplay(Bytes file, uint donor, uint id, string model, string iconName = "", string secondModel = "")
 {
     enum width = 25 * 4;
     enforce(span(file, 0, 4) == cast(Bytes)"WDBC" && number!uint(file,8) == 25 &&
@@ -30,6 +30,11 @@ ubyte[] addDisplay(Bytes file, uint donor, uint id, string model, string iconNam
     put(row, 4, strings);
     foreach (offset; [8,12,16]) put(row, offset, 0u);
     auto newStrings = model ~ ".mdx\0";
+    if (secondModel.length)
+    {
+        put(row, 8, strings + cast(uint)newStrings.length);
+        newStrings ~= secondModel ~ ".mdx\0";
+    }
     if (iconName.length)
     {
         put(row, 20, strings + cast(uint)newStrings.length); // InventoryIcon[0]

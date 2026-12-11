@@ -1,6 +1,6 @@
 # WildStar to Wrath
 
-A D command-line toolkit for converting a rigid WildStar weapon mesh and a diffuse texture into a WoW 3.3.5a (build 12340) client patch. The executable reads WildStar PACK indexes and archives, exports M2, SKIN and BLP2 files, adds a weapon display to a copy of the active client DBC, and packages a staging directory as MPQ v0.
+A D command-line toolkit for converting rigid WildStar weapons and shoulders with diffuse textures into a WoW 3.3.5a (build 12340) client patch. The executable reads WildStar PACK indexes and archives, exports M2, SKIN and BLP2 files, adds an equipment display to a copy of the active client DBC, and packages a staging directory as MPQ v0.
 
 ## Build and inspect
 
@@ -35,6 +35,33 @@ The last two `weapon` arguments select the mesh and uniform scale. The model nam
 Place the finished MPQ in a test client's `Data` directory under an available patch name that loads after the DBC it extends. Point a test weapon's server-side `item_template.displayid` at the new display ID. The server-item executable from the preceding project handles custom item entries. The MPQ supplies the artwork. Check the drawn and sheathed model, grip, scale, bag icon, and a weapon-dependent ability in game.
 
 `weapon` creates a fresh staging directory. To package several weapons, export each into its own directory, combine the `Item` trees under a common staging root, and feed the previous DBC output into each subsequent `display` invocation. Include only the final DBC in the archive. File-producing commands require fresh output filenames.
+
+## Fit a pair of shoulders
+
+Use a stock left and right shoulder M2 as fitting references. For example, donor display 1057 in the tested client uses `LShoulder_Leather_A_01.m2` and `RShoulder_Leather_A_01.m2` under `Item/ObjectComponents/Shoulder`. Extract those files from your client. Each side is fitted in its own donor’s attachment-local coordinates. Supply a source mesh section that contains just one pauldron.
+
+For a first pass, the tool retains the source’s Wrath-space orientation, matches the longest bounding-box dimension with a uniform scale, and aligns the box centers. This works best when the two meshes already face the same way. The following example stages a pair from one source, reflecting the second across the Wrath Y axis. Use the actual right-side source without `--mirror-y` for asymmetric artwork. Substitute an unused display ID and output MPQ name.
+
+```sh
+bin/wswrath shoulder pauldron.m3 diffuse.tex LShoulder_Leather_A_01.m2 stage LTestGuard --mesh=0
+bin/wswrath shoulder pauldron.m3 diffuse.tex RShoulder_Leather_A_01.m2 stage RTestGuard --mesh=0 --mirror-y
+mkdir -p stage/DBFilesClient
+bin/wswrath shoulder-display /path/to/ItemDisplayInfo.dbc 1057 990002 LTestGuard RTestGuard stage/DBFilesClient/ItemDisplayInfo.dbc
+bin/wswrath pack stage patch-S.MPQ
+```
+
+For a rotated or off-center pauldron, use three corresponding vertices on each mesh. The first pair sets the pivot, such as a point on the inner rim. The second sets direction and scale, such as the outer tip. The third sets roll, such as a point on the front edge away from the first two points’ line. The first two pairs match exactly up to rounding. The third determines a plane, so the mesh keeps its proportions even when the two landmark triangles have different shapes.
+
+```sh
+bin/wswrath points pauldron.m3 0
+bin/wswrath points LShoulder_Leather_A_01.m2
+# Example indices only. Use three source indices followed by their donor counterparts.
+bin/wswrath shoulder pauldron.m3 diffuse.tex LShoulder_Leather_A_01.m2 trial LTestGuard --mesh=0 --anchors=2,18,9,3,14,7
+```
+
+`points` prints zero-based vertex indices and XYZ in Wrath space. Source indices are local to the selected M3 section. Donor indices cover the full M2 vertex array. Reflection preserves vertex numbering, flips normals across the same axis and reverses triangle winding. Export to a fresh name or trial directory when refining a fit. The optional final icon argument to `shoulder-display` works like `display`.
+
+The fit uses the donor mesh as a placement reference. Character collision and animation are outside the solver. Check both shoulders on the intended race and sex combinations in idle and attack poses. Chest and leg armor use a different workflow.
 
 ## Inventory icons
 
