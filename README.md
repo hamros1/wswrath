@@ -40,6 +40,8 @@ bin/wswrath-viewer --items /path/to/WildStar/Patch
 
 The browser opens by default. Search by name, item ID, type, or appearance. To open a specific item, run `bin/wswrath-viewer --items --search=22593`. **Category** filters equipment by family. The **Archive /** categories list M3 files by asset folder, including characters, creatures, props and effects. Some archive models use geometry or materials outside the previewer's supported formats.
 
+For endgame looks, choose **Raid artwork** or **Level 50 gear** beside the search box. Raid artwork uses the source model’s raid naming. Level 50 gear uses the required character level in the WildStar item record. Both views show modeled gear with a recognized Wrath slot, ranked by WildStar quality and then power. Choose **Weapons** and search a WoW type such as `dagger`, or choose **Armor** and open the **Armor set** menu. For example, try **Fiendish Freebooter’s Flayers** (item `90233`) for a rogue, or **Raid warrior 006** for armor.
+
 **Unique looks** groups item records that share model, material and color bindings. The count on a row shows how many matching items use that look. Turn it off to list every matching item ID. Searches run before grouping, so an exact item ID still works. **Armor set** lists groups containing modeled armor in the current search and category. The number beside a set counts distinct looks. **Show matching set** opens the selected piece’s group and clears the search. The catalog reads starting outfits, named sets and visual colorways from the local data.
 
 Choose an **Armor set** and click **Equip set** to wear it on the WoW character directly in the browser. You can also select a single armor piece and click **Equip set** to load its matching set. When several pieces share a slot, the selected piece takes priority. Browse to another set or search for an item, then single-click a piece to replace that slot. Changing the filters or page keeps the current outfit equipped. Hover over the equipped-piece list for the full names. Switch race or model to refit the outfit, choose a motion and click **Play** to inspect it, or use **Back to item** for individual fitting.
@@ -56,7 +58,7 @@ Wrath can display the baked dye color and fixed lighting detail from `--normal=M
 
 ## Batch port a set and weapons
 
-Select an armor set or individual weapon and click **Copy port command**. Paste it into a terminal from a directory where you want the output. A selected set exports its distinct armor looks. You can add weapons by their WildStar item IDs to package everything together. The same command works headlessly.
+Click **Copy port command** in the WildStar browser header to export a selected piece, the selected armor set, or the outfit currently on the character. In outfit view the command lists the exact equipped pieces, including swaps from other sets. Paste it into a terminal from a directory where you want the output. A selected set exports its distinct armor looks. You can add weapons by their WildStar item IDs to package everything together. The same command works headlessly.
 
 ```sh
 bin/wswrath-viewer port --set='Heavy 005' --item=28188 --variant=HuM \

@@ -39,7 +39,7 @@ private class Browser
 {
     bool standalone, updating, dragging;
     Widget window, query, filter, list, rangeLabel, previous, next, details, variants, section;
-    Widget canvas, status, copyPaths, category, group, fitMode, race, sex, size, lift;
+    Widget canvas, status, copyPaths, category, group, gearView, fitMode, race, sex, size, lift;
     Widget unique, donorLine, donorText, donorType, copyDonor;
     string[] visibleSets;
     size_t[size_t] copies;
@@ -101,14 +101,20 @@ private class Browser
         auto header = box(0, 8);
         add(root, header);
         add(header, label("WildStar items", "heading"), true);
+        portButton=button("Copy port command",cast(Callback)&itemsPort);
+        gtk_widget_set_sensitive(portButton,0);
+        add(header,portButton);
         add(header, button("Choose Patch folder…", cast(Callback)&itemsFolder));
         add(header, button("Wrath Data…",cast(Callback)&donorFolder));
         auto filters = box(0, 8);
         add(root, filters);
         query = gtk_search_entry_new();
-        gtk_entry_set_placeholder_text(query, "Search by item name, type, appearance or item ID");
+        gtk_entry_set_placeholder_text(query, "Search by item, WoW slot, appearance or ID");
         on(query, "search-changed", cast(Callback)&itemsSearch);
         add(filters, query, true);
+        gearView=combo(filters,["All items","Raid artwork","Level 50 gear"]);
+        gtk_widget_set_tooltip_text(gearView,"Browse modeled equipment by WildStar raid artwork or required level. Ranked by quality, then power.".ptr);
+        on(gearView,"changed",cast(Callback)&itemsCategory);
         filter = gtk_check_button_new_with_label("With 3D models");
         gtk_toggle_button_set_active(filter, 1);
         on(filter, "toggled", cast(Callback)&itemsSearch);
@@ -239,7 +245,6 @@ private class Browser
         add(actions, copyPaths);
         copyFitted=button("Copy fitted bake inputs",cast(Callback)&itemsCopyFitted);
         add(actions,copyFitted);
-        portButton=button("Copy port command",cast(Callback)&itemsPort); add(actions,portButton);
 
         add(right, label("Drag to orbit   ·   Scroll to zoom"));
         status = label("Choose the WildStar Patch folder containing ClientData.index and ClientData.archive.");
@@ -292,20 +297,30 @@ private class Browser
         if (!catalog || updating) return;
         int c=gtk_combo_box_get_active(category), g=gtk_combo_box_get_active(group);
         string wanted=g>0 && g<=visibleSets.length ? visibleSets[g-1] : "";
+        auto mode=cast(GearView)gtk_combo_box_get_active(gearView);
         auto matches=catalog.search(gtk_entry_get_text(query).fromStringz.idup.strip,
-            gtk_toggle_button_get_active(filter)!=0,c>0 ? catalog.categories[c-1] : "");
+            gtk_toggle_button_get_active(filter)!=0,c>0 ? catalog.categories[c-1] : "", "", mode);
         auto counts=catalog.availableSets(matches);
         visibleSets=null;
         updating=true;
         gtk_combo_box_text_remove_all(group);
         gtk_combo_box_text_append_text(group,"All sets");
         int selected;
-        foreach (name;catalog.sets)
+        if (mode == GearView.all)
         {
-            if (name !in counts) continue;
-            visibleSets~=name;
+            foreach (name;catalog.sets) if (name in counts) visibleSets~=name;
+        }
+        else
+        {
+            // Present sets in the same ranked order as their best matching armor piece.
+            bool[string] listed;
+            foreach (index;matches) foreach (name;catalog.items[index].sets)
+                if (name in counts && name !in listed) { visibleSets~=name; listed[name]=true; }
+        }
+        foreach (i,name;visibleSets)
+        {
             gtk_combo_box_text_append_text(group,format("%s (%s)",name,counts[name]).toStringz);
-            if(name==wanted) selected=cast(int)visibleSets.length;
+            if(name==wanted) selected=cast(int)i+1;
         }
         gtk_combo_box_set_active(group,selected);
         gtk_widget_set_sensitive(group,visibleSets.length!=0);
@@ -317,7 +332,7 @@ private class Browser
             matches=members;
         }
         copies=null;
-        results=gtk_toggle_button_get_active(unique) ? catalog.uniqueLooks(matches,copies) : matches;
+        results=gtk_toggle_button_get_active(unique) ? catalog.uniqueLooks(matches,copies,mode!=GearView.all) : matches;
         page = 0;
         fillPage();
     }
@@ -331,9 +346,11 @@ private class Browser
         {
             auto item = catalog.items[index];
             auto count=copies.get(index,0);
-            auto text = label(count>1 ? format("%s  ·  %s items",item.name,count) : item.name);
+            string caption=item.name;
+            if (gtk_combo_box_get_active(gearView)>0) caption=item.destination~" · "~caption;
+            auto text = label(count>1 ? format("%s  ·  %s items",caption,count) : caption);
             gtk_label_set_ellipsize(text, 3);
-            gtk_widget_set_tooltip_text(text, format("%s · %s · #%s", item.name, item.type, item.id).toStringz);
+            gtk_widget_set_tooltip_text(text, format("%s · %s · #%s  %s", item.name, item.type, item.id,item.gearInfo()).toStringz);
             gtk_container_add(list, text);
         }
         gtk_widget_show_all(list);
@@ -410,6 +427,7 @@ private class Browser
             if(item.id!=selectedItem.id || item.rawPath!=selectedItem.rawPath) gtk_combo_box_set_active(donorType,0);
             selectedItem=item;
             auto title = format("%s   ·   #%s   %s", item.name, item.id, item.type);
+            if(item.destination.length) title ~= " · "~item.gearInfo();
             gtk_label_set_text(details, title.toStringz);
             gtk_widget_set_tooltip_text(details, title.toStringz);
             gtk_widget_set_sensitive(showSet,item.sets.length>0 && item.sets.any!(s => catalog.sets.canFind(s)));
@@ -471,6 +489,7 @@ private class Browser
             foreach(w;[bodyControls,outfitBar,motion,play]) gtk_widget_set_visible(w,1);
         }
         outfit=next;
+        gtk_widget_set_sensitive(portButton,1);
         refreshOutfit(true);
         message(note.length ? note : groupName~" equipped. Click an armor piece to swap its slot.");
     }
@@ -1124,10 +1143,22 @@ private extern(C) void itemsPort(Widget,void*)
     int g=gtk_combo_box_get_active(b.group);
     string[] args=[thisExePath(),"port","--patch="~dirName(b.catalog.archive),
         "--variant="~raceCodes[gtk_combo_box_get_active(b.race)]~(gtk_combo_box_get_active(b.sex) ? "F" : "M")];
-    args~=g>0 ? "--set="~b.visibleSets[g-1] : "--item="~b.selectedItem.idText;
+    string label, suffix;
+    if (b.outfit)
+    {
+        foreach (item; b.outfit.worn) if (item.id) args~="--item="~item.idText;
+        label="equipped outfit";
+        suffix="outfit";
+    }
+    else
+    {
+        args~=g>0 ? "--set="~b.visibleSets[g-1] : "--item="~b.selectedItem.idText;
+        label=g>0 ? b.visibleSets[g-1] : b.selectedItem.name;
+        suffix=b.selectedItem.idText;
+    }
     auto pick=gtk_combo_box_get_active(b.donorType);
-    if(!g && pick>0) args~="--type="~weaponTypes[pick-1].name;
-    if(!g && b.weaponVisible)
+    if(!b.outfit && b.weaponVisible && !g && pick>0) args~="--type="~weaponTypes[pick-1].name;
+    if(!b.outfit && !g && b.weaponVisible)
     {
         auto fit=b.weaponFit.session;
         if(fit.weapons[0].sectionIds.length>1)
@@ -1142,10 +1173,10 @@ private extern(C) void itemsPort(Widget,void*)
         if(fit.complete && fit.valid) args~=fit.anchorArgument();
         else { if(fit.flipTip) args~="--flip-tip"; if(fit.flipFace) args~="--flip-face"; }
     }
-    args~="--out=wrath-port-"~b.selectedItem.idText;
+    args~="--out=wrath-port-"~suffix;
     auto command=escapeShellCommand(args);
     gtk_clipboard_set_text(gtk_clipboard_get(gdk_atom_intern_static_string("CLIPBOARD")),command.toStringz,-1);
-    b.message("Copied batch port command for "~(g>0 ? b.visibleSets[g-1] : b.selectedItem.name)~".");
+    b.message("Copied batch port command for "~label~".");
 }
 
 private extern(C) void itemsCharacter(Widget,void*)

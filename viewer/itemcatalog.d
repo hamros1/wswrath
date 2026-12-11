@@ -1,5 +1,6 @@
 module itemcatalog;
 
+import donors : targetFor;
 import binaryio, diffuse, materials, vault;
 import std.algorithm : canFind, endsWith, sort, startsWith;
 import std.conv : to;
@@ -91,6 +92,8 @@ struct SourceModel { string path, color, armorMap; uint regionFlags; string norm
 struct ArmorTile { string name; uint id, x, y, endX, endY; }
 struct ArmorPart { ArmorTile tile; Entry member; }
 struct ItemAppearance { string description; SourceModel[] models; uint artwork; }
+enum GearView { all, raidArt, level50 }
+
 struct SourceItem
 {
     uint id, display, colorSet;
@@ -98,6 +101,20 @@ struct SourceItem
     bool localizedName;
     string name, type, search, idText, category, rawPath, icon;
     string[] sets;
+    string destination;
+    uint quality, power, requiredLevel;
+    bool raidArt;
+
+    string gearInfo() const
+    {
+        import std.format : format;
+        string info = destination;
+        if (raidArt) info ~= " · Raid artwork";
+        if (requiredLevel) info ~= format(" · Lv %s",requiredLevel);
+        if (quality) info ~= format(" · Quality %s",quality);
+        if (power) info ~= format(" · Power %s",power);
+        return info;
+    }
 }
 
 // Prefer the matching sex and a human body for humanoid Wrath targets when available.
@@ -285,6 +302,10 @@ class WildStarItems
         {
             SourceItem item;
             item.id = records.value(i, "ID");
+            item.quality = records.value(i, "itemQualityId");
+            item.requiredLevel = records.value(i, "requiredLevel");
+            item.power = records.value(i, "powerLevel");
+            if (item.power == uint.max) item.power = 0;
             item.colorSet = records.value(i, "itemColorSetId");
             item.idText = item.id.to!string;
             auto iconName=records.str(i,"buttonIcon").toLower.split(":");
@@ -330,6 +351,12 @@ class WildStarItems
                     if (appearance.length) item.sets ~= appearance.toLower.split("_").join(" ").capitalize;
                 }
                 else if (path.canFind("/weapon/")) item.category = "Weapons";
+                if (item.category == "Armor" || item.category == "Weapons")
+                {
+                    item.destination = targetFor(path,item.type).name;
+                    item.raidArt = path.canFind("/armor/raid/") ||
+                        (path.canFind("/weapon/") && baseName(path).split("_").canFind("raid"));
+                }
             }
             auto setId=runeSet.get(records.value(i,"itemRuneInstanceId"),0);
             if(setId && setId in setNames) item.sets=[setNames[setId]] ~ item.sets;
@@ -337,7 +364,7 @@ class WildStarItems
             if (item.category == "Armor" && item.lookKey)
                 foreach (group; item.sets) knownSets[group] = true;
             knownCategories[item.category] = true;
-            item.search = (item.name ~ " " ~ item.type ~ " " ~ (look ? look.description : "") ~ " " ~ item.sets.join(" ")).toLower;
+            item.search = (item.name ~ " " ~ item.type ~ " " ~ item.destination ~ " " ~ (item.raidArt ? "raid " : "") ~ (look ? look.description : "") ~ " " ~ item.sets.join(" ")).toLower;
             items ~= item;
         }
         foreach (path; rawPaths)
@@ -376,7 +403,7 @@ class WildStarItems
         return counts;
     }
 
-    size_t[] uniqueLooks(size_t[] matches, out size_t[size_t] copies)
+    size_t[] uniqueLooks(size_t[] matches, out size_t[size_t] copies, bool ranked = false)
     {
         size_t[ulong] first;
         size_t[ulong] counts;
@@ -385,7 +412,7 @@ class WildStarItems
             auto item=items[index];
             if (!item.lookKey) continue;
             auto previous=item.lookKey in first;
-            if (!previous || !items[*previous].localizedName && item.localizedName)
+            if (!previous || (!ranked && !items[*previous].localizedName && item.localizedName))
                 first[item.lookKey]=index;
             ++counts[item.lookKey];
         }
@@ -462,12 +489,15 @@ class WildStarItems
     }
     Bytes read(string path) { return extract(archive, entry(path)); }
 
-    size_t[] search(string query, bool modeled, string category = "", string group = "")
+    size_t[] search(string query, bool modeled, string category = "", string group = "", GearView view = GearView.all)
     {
         auto terms = query.toLower.split;
         size_t[] found;
         foreach (i, ref item; items)
         {
+            if (view != GearView.all && (!item.lookKey || !item.destination.length)) continue;
+            if (view == GearView.raidArt && !item.raidArt) continue;
+            if (view == GearView.level50 && item.requiredLevel != 50) continue;
             if (category == "Archive / All models")
             {
                 if (!item.rawPath.length) continue;
@@ -483,6 +513,14 @@ class WildStarItems
                 { matches = false; break; }
             if (matches) found ~= i;
         }
+        if (view != GearView.all)
+            found.sort!((a,b) {
+                const x = items[a], y = items[b];
+                if (x.quality != y.quality) return x.quality > y.quality;
+                if (x.power != y.power) return x.power > y.power;
+                if (x.localizedName != y.localizedName) return x.localizedName;
+                return a < b;
+            });
         return found;
     }
 }

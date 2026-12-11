@@ -38,6 +38,21 @@ void main(string[] args)
     size_t total;
     foreach(i;unique) total+=copies[i];
     assert(total==modeled.length);
+    auto raid=catalog.search("dagger",true,"Weapons","",GearView.raidArt);
+    assert(raid.any!(i => catalog.items[i].id==90233));
+    foreach(i;raid) assert(catalog.items[i].raidArt && catalog.items[i].destination=="Dagger");
+    auto endgame=catalog.search("",true,"Armor","",GearView.level50);
+    assert(endgame.length && catalog.availableSets(endgame).length);
+    auto ranked=catalog.uniqueLooks(endgame,copies,true);
+    foreach(n,i;ranked)
+    {
+        auto item=catalog.items[i];
+        assert(item.requiredLevel==50 && item.destination.length);
+        if(n) {
+            auto prev=catalog.items[ranked[n-1]];
+            assert(prev.quality>item.quality || prev.quality==item.quality && prev.power>=item.power);
+        }
+    }
     assert(find("7385").display==3860);
     auto weapon = find("28188");
     auto model = catalog.appearances[weapon.display].models[0];
