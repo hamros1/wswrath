@@ -8,7 +8,8 @@ import wrath : textureMipZero;
 alias Pixel = ubyte[4]; // BGRA
 struct Diffuse
 {
-    private Bytes data;
+    private Bytes data, palette;
+    private uint alphaBits;
     private uint width, height, blockSize, encoding;
     private bool raw;
 
@@ -25,15 +26,27 @@ struct Diffuse
         result.width = number!uint(blp, 12);
         result.height = number!uint(blp, 16);
         result.raw = blp[8] == 3;
+        if (blp[8] == 1)
+        {
+            result.palette = span(blp,148,1024);
+            result.alphaBits = blp[9];
+            enforce(result.alphaBits == 0 || result.alphaBits == 1 || result.alphaBits == 4 || result.alphaBits == 8,
+                    "Invalid component palette alpha depth");
+        }
         result.encoding = blp[10];
         result.blockSize = result.encoding == 0 ? 8 : 16;
         result.data = span(blp, number!uint(blp, 20), number!uint(blp, 84));
         enforce(result.width && result.height && result.width <= 16384 && result.height <= 16384,
                 "Invalid BLP dimensions");
-        enforce(result.raw || (blp[8] == 2 && (result.encoding == 0 || result.encoding == 1 || result.encoding == 7)),
-                "Viewer supports BGRA and BC1/2/3 BLP2 textures");
+        enforce(result.raw || result.palette.length || (blp[8] == 2 && (result.encoding == 0 || result.encoding == 1 || result.encoding == 7)),
+                "Viewer supports indexed, BGRA and BC1/2/3 BLP2 textures");
         ulong bytes = result.raw ? 4UL*result.width*result.height :
             ulong((result.width+3)/4)*((result.height+3)/4)*result.blockSize;
+        if (result.palette.length)
+        {
+            ulong count = ulong(result.width)*result.height;
+            bytes = count + (count*result.alphaBits+7)/8;
+        }
         enforce(result.data.length == bytes, "Invalid BLP top mip size");
         return result;
     }
@@ -46,6 +59,21 @@ struct Diffuse
     {
         uint x = cast(uint)((u - floor(u)) * width) % width;
         uint y = cast(uint)((v - floor(v)) * height) % height;
+        if (palette.length)
+        {
+            auto i = size_t(y)*width+x;
+            auto at = 4*data[i];
+            Pixel pixel = palette[at .. at+4][0 .. 4];
+            pixel[3] = 255;
+            if (alphaBits)
+            {
+                uint mask = (1u << alphaBits)-1;
+                auto bit = i*alphaBits;
+                auto value = (data[size_t(width)*height+bit/8] >> (bit%8)) & mask;
+                pixel[3] = cast(ubyte)(value*255/mask);
+            }
+            return pixel;
+        }
         if (raw)
         {
             size_t i = 4 * (size_t(y) * width + x);

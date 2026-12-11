@@ -48,7 +48,11 @@ class PortTest(unittest.TestCase):
                 self.assertEqual(len(boot), 1)
                 blp = boot[0].read_bytes()
                 at, size = struct.unpack_from("<I", blp, 20)[0], struct.unpack_from("<I", blp, 84)[0]
-                self.assertGreater(sum(alpha > 0 for alpha in blp[at + 3:at + size:4]), 25)
+                width, height = struct.unpack_from("<II", blp, 12)
+                self.assertEqual((width, height), (256, 64 if region == "FootTexture" else 128))
+                self.assertEqual(blp[8:12], bytes([1, 8, 0, 1]))
+                self.assertEqual(size, 2 * width * height)
+                self.assertGreater(sum(alpha > 0 for alpha in blp[at + size//2:at + size]), 25)
             self.assertEqual((folder / "wswrath-port.MPQ").read_bytes()[:4], b"MPQ\x1a")
             failed = subprocess.run([binary, "port", "--item=28188", "--first-item=1935",
                                      "--out=" + str(Path(work) / "conflict")], capture_output=True)

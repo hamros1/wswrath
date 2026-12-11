@@ -5,6 +5,9 @@ import std.algorithm : canFind;
 import std.exception : enforce;
 import std.path : buildPath;
 
+// Build 12340 composites body textures at up to 512 × 512.
+enum clientTexelScale = 2;
+
 struct Region
 {
     string key, folder;

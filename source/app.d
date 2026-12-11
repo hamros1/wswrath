@@ -1,5 +1,6 @@
 module app;
 
+import componentblp, diffuse;
 import equipment, donors, donorarchive;
 import armor, attachments, baking, binaryio, display, fitting, mesh, mpq, vault, wrath;
 import std.algorithm : canFind, all;
@@ -144,7 +145,9 @@ void run(string[] args)
         enforce(args.length == 6 || args.length == 7, help);
         checkName(args[5]);
         auto target = textureFile(args[4], args[5], regionIndex(args[2]), args.length == 7 ? args[6] : "U");
-        auto data = textureToBLP(load(args[3]));
+        auto region = regions[regionIndex(args[2])].scaled(clientTexelScale);
+        auto tex = load(args[3]);
+        auto data = region.key == "cape" ? textureToBLP(tex) : preparedComponent(Diffuse(tex),region.w,region.h);
         mkdirRecurse(dirName(target));
         saveNew(target, data);
         break;
@@ -166,9 +169,9 @@ void run(string[] args)
         auto target = textureFile(args[7], args[8], index, sex);
         auto geo = readBakeMeshes(load(args[3]), meshes.length ? indexList(meshes) : [selection]);
         auto baked = bakeRegion(geo, equipmentColor(args[4],normal), load(args[5]), load(args[6]), regions[index],
-                                indexList(anchors), indexList(sections), bounds, reach, fitted, opaque);
+                                indexList(anchors), indexList(sections), bounds, reach, fitted, opaque, false, regions[index].key == "cape" ? 1 : clientTexelScale);
         mkdirRecurse(dirName(target));
-        saveNew(target, baked);
+        saveNew(target, regions[index].key == "cape" ? baked : componentBLP(baked));
         break;
     case "head":
     case "shield":

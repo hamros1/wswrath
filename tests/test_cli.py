@@ -383,19 +383,21 @@ class ExportTests(unittest.TestCase):
             self.cli(*command,"Test"+str(fmt),*options)
             path = self.root/f"stage/Item/TextureComponents/TorsoUpperTexture/Test{fmt}_TU_M.blp"
             blp = path.read_bytes()
-            self.assertEqual(struct.unpack_from("<II",blp,12),(128,64))
-            self.assertEqual(blp[11], 1)
+            self.assertEqual(struct.unpack_from("<II",blp,12),(256,128))
+            self.assertEqual(blp[8:12], bytes([1,8,0,1]))
             offset = 1172
-            for level in range(8):
-                size = max(1, 128 >> level) * max(1, 64 >> level) * 4
+            for level in range(9):
+                size = max(1, 256 >> level) * max(1, 128 >> level) * 2
                 self.assertEqual((u32(blp, 20+4*level), u32(blp, 84+4*level)), (offset, size))
                 offset += size
             self.assertEqual(offset, len(blp))
-            pixels = blp[1172:1172+u32(blp, 84)]
-            self.assertEqual(pixels[:4],expected)
-            self.assertEqual(pixels[-4:],bytes(4))
+            def pixel(i):
+                at = 148 + 4*blp[1172+i]
+                return blp[at:at+3] + bytes([blp[1172+256*128+i]])
+            self.assertEqual(pixel(0),expected)
+            self.assertEqual(pixel(256*128-1)[3],0)
             if fmt == 0:
-                self.assertEqual(pixels[80*4:81*4],bytes([4,5,6,7]))
+                self.assertEqual(pixel(160),bytes([4,5,6,7]))
         # Exercise the spatial index with enough source triangles to split a node.
         source = model_fixture()
         header = 0x630
@@ -408,7 +410,7 @@ class ExportTests(unittest.TestCase):
         (self.root/"source.m3").write_bytes(source)
         self.cli(*command,"Bounds","--sections=0","--fit-regions=TU,TL","--reach=1")
         path = self.root/"stage/Item/TextureComponents/TorsoUpperTexture/Bounds_TU_U.blp"
-        self.assertGreater(sum(path.read_bytes()[1175::4]),0)
+        self.assertTrue(any(path.read_bytes()[1172+256*128:1172+2*256*128]))
         self.cli(*command,"Bad","--sections=0","--fit-regions=FO",ok=False)
         self.cli(*command,"Bad","--sections=64","--anchors=0,1,2,0,1,2",ok=False)
         self.cli(*command,"Bad",*options,"--reach=nan",ok=False)

@@ -76,6 +76,20 @@ The new output directory contains the following files.
 - `wswrath-port.MPQ` packages the staging tree. The base DBCs come from the selected client, including root custom patch archives. Supply `--base-dbc=DIR` to build on a specific pair of active DBCs.
 - `realm.sql` is a dMaNGOS world-database script for review. It clones the stock donor’s gameplay stats and requirements into each new item. Choose free ID ranges with `--first-item` and `--first-display`. Apply the reviewed DBCs and SQL together when deploying, and ensure the new client assets and DBCs have priority over earlier custom patches. Export only writes the output and local donor cache.
 
+### See full armor detail in WoW
+
+Batch exports and `armor-bake` sample the original garment material at the highest resolution used by the build-12340 body compositor. For example, an upper torso tile is 256 × 128. Each tile has its own palette, transparency and smaller mip levels. The client can select a smaller mip when its character detail is set lower.
+
+To use the 512 × 512 body atlas, close WoW, set these values in the client’s `WTF/Config.wtf`, and relaunch. This requires a client running with at least two processors available.
+
+```text
+SET componentTextureLevel "9"
+SET componentThread "1"
+SET componentCompress "1"
+```
+
+The item browser previews the source on a 1024 × 1024 atlas. Open the exported job in **Armor preview** to inspect the actual palette and tile resolution. The game also applies its own compression, filtering and lighting. Helmets, shoulders and weapons use separate model textures.
+
 ## Weapon fitting viewer
 
 The Linux desktop viewer uses GTK 3 and Cairo. Build it alongside the CLI. The default DUB configuration builds `bin/wswrath` and the viewer configuration builds `bin/wswrath-viewer`. Both use the same D landmark transform and donor attachment lookup.
@@ -237,7 +251,7 @@ bin/wswrath armor-display chest base.dbc 684 990005 TrialChest stage/DBFilesClie
 bin/wswrath pack stage patch-A.MPQ
 ```
 
-The baker fits the source geometry to the selected region bounds or landmarks, rasterizes the selected character triangles in Wrath UV space, then samples the closest point on the source garment for each destination texel. `--reach` is the maximum transfer distance in Wrath model units. Smaller values can prevent color bleeding between nearby surfaces. Uncovered pixels are transparent. Raw BGRA, BC1/2/3 and JPEG-family TEX inputs use the same conversion path as the texture exporter. Body outputs use the classic 256-unit atlas layout. The character keeps its animated donor silhouette. Projecting a spike onto the body transfers its color and loses its protruding shape.
+The baker fits the source geometry to the selected region bounds or landmarks, rasterizes the selected character triangles in Wrath UV space, then samples the closest point on the source garment for each destination texel. `--reach` is the maximum transfer distance in Wrath model units. Smaller values can prevent color bleeding between nearby surfaces. Uncovered pixels are transparent. Raw BGRA, BC1/2/3 and JPEG-family TEX inputs use the same conversion path as the texture exporter. Body outputs use paletted BLP2 with 8-bit alpha and a complete mip chain sized for the 512 × 512 Wrath atlas. The character keeps its animated donor silhouette. Projecting a spike onto the body transfers its color and loses its protruding shape.
 
 Body texture stems are shared across races. Use `--sex=U` for one universal texture or export matching `M` and `F` versions using suitable target models. With the example's `M` output, add a female bake or a universal fallback before using the patch for both. Pick a fresh output name or staging directory for a new trial. Cloth layers from several items still follow the client's equipment layering.
 

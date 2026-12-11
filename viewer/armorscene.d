@@ -216,28 +216,36 @@ class ArmorScene
 
     private void makeAtlas()
     {
+        import std.algorithm : clamp, max;
+        Diffuse[8][capeSlot] tiles;
         int scale=1;
-        foreach(item;outfit[0..capeSlot]) if(item)
-            foreach(i,ref tile;item.tiles)
-                if(tile.loaded && tile.columns>regions[i].w) scale=previewTexelScale;
-        int size=256*scale;
-        ubyte[] pixels=new ubyte[size*size*4];
-        foreach (i; 0..size*size) pixels[4*i..4*i+4]=[164,151,137,255];
         foreach (slot,item; outfit[0..capeSlot]) if (item)
         {
             foreach (i,name; item.component)
             {
-                auto region=regions[i].scaled(scale);
                 auto tex=item.tiles[i];
                 if (!tex.loaded)
                 {
                     if (!name.length) continue;
-                    auto path=buildPath("Item","TextureComponents",region.folder,name);
+                    auto path=buildPath("Item","TextureComponents",regions[i].folder,name);
                     auto sexPath=asset(item.stage,path~(sex ? "_F.blp" : "_M.blp"));
                     auto file=sexPath.exists ? sexPath : asset(item.stage,path~"_U.blp");
                     if (!file.exists) { missing~=name~" ("~sexes[sex]~"/universal)"; continue; }
                     tex=Diffuse.fromBLP(loadFile(file));
                 }
+                tiles[slot][i]=tex;
+                scale=max(scale,clamp(cast(int)tex.columns/regions[i].w,1,previewTexelScale));
+            }
+        }
+        int size=256*scale;
+        ubyte[] pixels=new ubyte[size*size*4];
+        foreach (i; 0..size*size) pixels[4*i..4*i+4]=[164,151,137,255];
+        foreach (ref slot; tiles)
+        {
+            foreach (i,ref tex; slot)
+            {
+                if (!tex.loaded) continue;
+                auto region=regions[i].scaled(scale);
                 foreach (y; 0..region.h) foreach (x; 0..region.w)
                 {
                     auto src=tex.sample((x+0.5)/region.w,(y+0.5)/region.h);

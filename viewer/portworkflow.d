@@ -1,7 +1,7 @@
 // Headless batch export. Both the browser and terminal can start the same recipe.
 module portworkflow;
 
-import equipmentart;
+import componentblp, equipmentart;
 import armor, armorscene, attachments, baking, binaryio, bodyfit, diffuse, display, donorarchive, donors, equipment, fitting, itemcatalog, materials, mesh, mpq, scene, wrath;
 import std.algorithm : any, canFind, endsWith, max, sort;
 import std.conv : to;
@@ -24,8 +24,8 @@ private string[] writeGarment(ref BodyTarget body,WildStarItems catalog,SourceMo
     return body.bake(catalog,model,art,target,(size_t id,Bytes tile) {
         auto path=textureFile(stage,name,id,body.scene.sex ? "F" : "M");
         mkdirRecurse(dirName(path));
-        saveNew(path,tile);
-    });
+        saveNew(path,componentBLP(tile));
+    },clientTexelScale);
 }
 
 private ubyte[] newItem(Bytes dbc,uint templateId,uint id,uint display)
@@ -169,9 +169,9 @@ void port(string[] args)
                         auto path=textureFile(stage,name,rid,suffix);
                         if(!path.exists)
                         {
-                            auto region=regions[rid];
+                            auto region=regions[rid].scaled(clientTexelScale);
                             mkdirRecurse(dirName(path));
-                            saveNew(path,rawBLP(region.w,region.h,new ubyte[4*region.w*region.h]));
+                            saveNew(path,componentBLP(rawBLP(region.w,region.h,new ubyte[4*region.w*region.h])));
                         }
                     }
                     variants~=raceCodes[race]~(sex ? "M" : "F");

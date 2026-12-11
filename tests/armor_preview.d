@@ -174,6 +174,7 @@ void testStagedOutfit(string library, string stage)
     outfit[capeSlot] = new ItemLook(stage, 42);
     auto male = new ArmorScene(library, 0, 0, 1, outfit);
     assert(!male.missing.length && male.cloak.textured && male.cloak.triangles.length);
+    assert(male.character.texture.columns == 512 && male.character.texture.rows == 512);
     assert(male.character.texture.sample(0.6, 0.1) != male.character.texture.sample(0.2, 0.1));
     male.pose(0, true);
     male.pose(300, true);
