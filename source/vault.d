@@ -97,6 +97,7 @@ final class Catalog
 Bytes extract(string archivePath, Entry e)
 {
     auto pack = new Pack(archivePath, "CRAA", 2);
+    scope(exit) destroy(pack.mapping); // The decoded result owns its bytes.
     auto table = pack.entry(number!uint(pack.root,12));
     auto count = number!uint(pack.root,8);
     enforce(count <= table.length/32, "Truncated archive hash table");

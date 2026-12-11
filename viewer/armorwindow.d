@@ -1,5 +1,6 @@
 module armorwindow;
 
+import itembrowser;
 import animation, armorscene, mesh, nativegui, viewport, viewcontrols;
 import std.algorithm : clamp, min;
 import std.conv : to;
@@ -58,6 +59,7 @@ private class ArmorWindow
         auto header=box(0,8);
         add(root,header);
         add(header,label("Armor preview","heading"),true);
+        add(header,button("WildStar items…",cast(Callback)&browseWildStar));
         add(header,button("Character library…",cast(Callback)&armorUiFolder,0));
         stageButton=button("Staging folder…",cast(Callback)&armorUiFolder,1);
         add(header,stageButton);

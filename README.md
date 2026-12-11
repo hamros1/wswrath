@@ -15,6 +15,21 @@ bin/wswrath inspect /path/to/ClientData.index /path/to/ClientData.archive 'Art/p
 
 For a TEX member, the same inspector prints its size, mip count, format and JPEG-family flag. For an M3, it prints zero-based mesh numbers, vertex and index counts, material selector numbers and the model's referenced texture paths. Choose the visible mesh and its diffuse texture. A slash or backslash is accepted in archive member paths. Archive reading uses a read-only mapping and decompresses one selected member. The member's digest must match the archive key.
 
+## Browse WildStar items
+
+Click **WildStar items…** in either viewer window, or run the browser directly. It looks for the archives in `~/Downloads/Patch`. Use **Choose Patch folder…**, set `WSWRATH_PATCH`, or supply a directory on launch for another installation.
+
+```sh
+dub build --config=viewer --build=release
+bin/wswrath-viewer --items /path/to/WildStar/Patch
+```
+
+Search by item name, numeric WildStar item ID, type such as `greatsword`, or appearance name. Select a result to orbit and zoom its source model. The variant menu lists available models, including left and right pieces and race-specific armor. **With 3D models** filters the list to items with resolved model files. Clear it to browse the full item table, including texture-only appearances and consumables.
+
+The browser joins the local `Item2`, `Item2Type`, `ItemDisplay` and `ItemDisplaySourceEntry` tables. English names come from the optional `ClientDataEN.index` and `ClientDataEN.archive` pair. With only the main archive pair it uses appearance names or item IDs. The source preview shows the M3 bind pose with its resolved color texture when available. Animated effects, dyes and character skin layers need their own material handling.
+
+**All meshes** shows the sections together. Choose a mesh to inspect or fit that section. **Open in fitting viewer** passes the selected mesh and texture to a new fitting window. From **All meshes** it opens the section with the most triangles. **Copy source paths** copies the cached M3 and available TEX paths for use in the CLI exporter. To check a converted item on a WoW character, equip its staged Wrath display ID in **Armor preview**.
+
 ## Weapon fitting viewer
 
 The Linux desktop viewer uses GTK 3 and Cairo. Build it alongside the CLI. The default DUB configuration builds `bin/wswrath` and the viewer configuration builds `bin/wswrath-viewer`. Both use the same D landmark transform and donor attachment lookup.

@@ -1,5 +1,6 @@
 module weaponviewer;
 
+import itembrowser;
 import nativegui, scene, viewport, viewcontrols, armorwindow, armorscene, characterlibrary;
 import std.algorithm : clamp, endsWith, min;
 import std.conv : to;
@@ -12,7 +13,7 @@ import std.process : escapeShellCommand;
 import std.stdio : writeln, stderr;
 import std.string : fromStringz, toStringz, toLower, split;
 
-enum usage = "wswrath-viewer --armor [--characters=ROOT] [--stage=STAGE --slot=Helmet --display=ID]\nwswrath-viewer --prepare-characters CLIENT_DATA [NEW_LIBRARY]\nwswrath-viewer [CUSTOM.m3|CUSTOM.m2 DONOR.m2] [--mesh=N] [--scale=S] [--texture=FILE.tex|FILE.blp] [--anchors=S0,S1,S2,D0,D1,D2]";
+enum usage = "wswrath-viewer --items [PATCH_FOLDER]\nwswrath-viewer --armor [--characters=ROOT] [--stage=STAGE --slot=Helmet --display=ID]\nwswrath-viewer --prepare-characters CLIENT_DATA [NEW_LIBRARY]\nwswrath-viewer [CUSTOM.m3|CUSTOM.m2 [DONOR.m2]] [--mesh=N] [--scale=S] [--texture=FILE.tex|FILE.blp] [--anchors=S0,S1,S2,D0,D1,D2]";
 private App app;
 
 class App
@@ -47,6 +48,7 @@ class App
         auto header = box(0,8);
         add(root,header);
         add(header,label("Weapon fitting","heading"),true);
+        add(header,button("WildStar items…",cast(Callback)&browseWildStar));
         add(header,button("Armor preview…",cast(Callback)&openArmor));
         add(header,button("Reset view",cast(Callback)&resetCamera));
         copy = button("Copy CLI fit",cast(Callback)&copyFit);
@@ -420,6 +422,15 @@ int main(string[] args)
             writeln("Character library ready at ",root);
             return 0;
         }
+        if (args.length >= 2 && args[1] == "--items")
+        {
+            enforce(args.length <= 3, usage);
+            enforce(gtk_init_check(null,null) != 0, "Cannot open a GTK display");
+            applyViewerStyle();
+            showItemBrowser(true, args.length == 3 ? args[2] : null);
+            gtk_main();
+            return 0;
+        }
         if (args.length>=2 && args[1]=="--armor")
         {
             string library=defaultLibrary(),stage,slot="Helmet";
@@ -439,11 +450,12 @@ int main(string[] args)
         float scale = 1;
         if (args.length==2 && args[1]=="--help") { writeln(usage); return 0; }
         getopt(args,config.caseSensitive,"mesh",&section,"scale",&scale,"texture",&texture,"anchors",&anchors);
-        enforce(args.length==1 || args.length==3,usage);
+        enforce(args.length >= 1 && args.length <= 3,usage);
         enforce(gtk_init_check(null,null)!=0,"Cannot open a GTK display");
         applyViewerStyle();
         app = new App(section,scale);
-        if (args.length==3) { app.open(0,args[1],texture); app.open(1,args[2]); }
+        if (args.length>=2) app.open(0,args[1],texture);
+        if (args.length==3) app.open(1,args[2]);
         if (anchors !is null)
         {
             enforce(args.length==3, "Restoring anchors requires both model paths");

@@ -73,6 +73,12 @@ void describeMesh(Bytes file)
         writefln("mesh %s  vertices %s  indices %s  material %s", i,
             number!uint(row, 12), number!uint(row, 8), row[0x16]);
     }
+    foreach (i, path; texturePaths(file)) writefln("texture %s  %s", i, path);
+}
+
+string[] texturePaths(Bytes file)
+{
+    string[] paths;
     auto textures = block(file, 0x1c0, 0x630, 32);
     auto strings = cast(size_t)(textures.ptr - file.ptr) + textures.length;
     foreach (i; 0 .. textures.length / 32)
@@ -87,8 +93,9 @@ void describeMesh(Bytes file)
             if (!ch) break;
             path ~= cast(wchar)ch;
         }
-        writefln("texture %s  %s", i, path.to!string);
+        paths ~= path.to!string;
     }
+    return paths;
 }
 
 Mesh readMesh(Bytes file, size_t section, float scale)

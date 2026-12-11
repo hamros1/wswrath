@@ -49,6 +49,18 @@ class Weapon
         textured = true;
     }
 
+    void loadM3(Bytes file, size_t section, float scale)
+    {
+        sections = sectionCount(file);
+        this.section = section;
+        this.scale = scale;
+        auto m = readMesh(file, section, scale);
+        positions = meshPositions(m);
+        triangles = m.indices;
+        uv.length = m.vertices.length;
+        foreach (i, ref v; m.vertices) uv[i] = v.uv;
+    }
+
     this(string input, bool donor, size_t section, float scale, string texturePath = null)
     {
         import std.math : isFinite;
@@ -56,13 +68,7 @@ class Weapon
         auto file = loadFile(path);
         if (!donor && path.toLower.endsWith(".m3"))
         {
-            sections = sectionCount(file);
-            this.section = section;
-            this.scale = scale;
-            auto m = readMesh(file, section, scale);
-            positions = meshPositions(m);
-            triangles = m.indices;
-            foreach (ref v; m.vertices) uv ~= v.uv;
+            loadM3(file, section, scale);
         }
         else
         {
