@@ -207,6 +207,115 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(strings[u32(dbc,120+field):].split(b"\0")[0],expected)
         self.assertEqual(dbc[20:120],base[20:120])
 
+    def test_armor_slots(self):
+        donor = bytearray(122)
+        write_at(donor,0,"4s4I",b"WDBC",1,25,100,2)
+        donor[-2:] = b"\0\0"
+        write_at(donor,20,"I",123)
+        write_at(donor,20+7*4,"3I",1,2,3)
+        write_at(donor,20+15*4,"8I",*([1]*8))
+        (self.root/"base.dbc").write_bytes(donor)
+        (self.root/"art.tex").write_bytes(texture_fixture(0)[0])
+        slots = {"chest":["AU","AL","TU","TL"], "robe":["TU","TL","LU","LL"],
+                 "shirt":["TU","TL"], "tabard":["TU","TL"], "belt":["LU"],
+                 "legs":["LU","LL"], "boots":["LL","FO"], "bracers":["AL"],
+                 "gloves":["AL","HA"], "cloak":[], "head":[], "shield":[], "offhand":[],
+                 "neck":[], "ring":[], "relic":[], "trinket":[]}
+        regions = ["AU","AL","HA","TU","TL","LU","LL","FO"]
+        for slot, selected in slots.items():
+            dest = self.root/(slot+".dbc")
+            self.cli("armor-display",slot,"base.dbc",123,124,"Test",dest,*selected,"--icon=INV_Test")
+            dbc = dest.read_bytes()
+            row = struct.unpack_from("<25I",dbc,120)
+            strings = dbc[220:]
+            def field(i):
+                return strings[row[i]:].split(b"\0")[0]
+            self.assertEqual(dbc[20:120],donor[20:120])
+            self.assertEqual((row[0], row[7:10], field(5)),(124,(1,2,3),b"INV_Test"))
+            if selected:
+                for i,region in enumerate(regions):
+                    expected = ("Test_"+region).encode() if region in selected else b""
+                    self.assertEqual(field(15+i),expected)
+            elif slot == "cloak":
+                self.assertEqual(field(3),b"Test")
+            elif slot in ("head","offhand","shield"):
+                self.assertEqual(field(1),b"Test.mdx")
+            else:
+                self.assertEqual(row[15:23],(1,)*8)
+        for key,folder in zip(regions,["ArmUpper","ArmLower","Hand","TorsoUpper","TorsoLower",
+                                       "LegUpper","LegLower","Foot"]):
+            self.cli("armor-texture",key,"art.tex","stage","Test","F")
+            self.assertTrue((self.root/f"stage/Item/TextureComponents/{folder}Texture/Test_{key}_F.blp").exists())
+        self.cli("armor-texture","cape","art.tex","stage","Test")
+        self.assertTrue((self.root/"stage/Item/ObjectComponents/Cape/Test.blp").exists())
+        self.cli("armor-display","gloves","base.dbc",123,124,"T","bad.dbc","cape",ok=False)
+        self.cli("armor-texture","TU","art.tex","stage","../T",ok=False)
+
+    def test_armor_fit_and_bake(self):
+        (self.root/"source.m3").write_bytes(model_fixture())
+        (self.root/"color.tex").write_bytes(texture_fixture(0)[0])
+        self.cli("weapon","source.m3","color.tex","ref","Template")
+        folder = self.root/"ref/Item/ObjectComponents/Weapon"
+        m2 = bytearray((folder/"Template.m2").read_bytes())
+        skin = folder/"Template00.skin"
+        v = u32(m2,0x40)
+        # A nontrivial transform and a right triangle inside the upper torso region.
+        for i,(p,uv) in enumerate(zip([(3,2,7),(3,2,9),(5,2,7)],[(.5,0),(1,0),(.5,.25)])):
+            write_at(m2,v+i*48,"3f",*p)
+            write_at(m2,v+i*48+32,"2f",*uv)
+        (self.root/"target.m2").write_bytes(m2)
+        for kind,name,options in [("head","H_HuF",["--variant=HuF"]),("shield","S",[]),("offhand","O",[])]:
+            self.cli(kind,"source.m3","color.tex","target.m2","stage",name[0],*options)
+            part = {"head":"Head","shield":"Shield","offhand":"Weapon"}[kind]
+            self.assertTrue((self.root/f"stage/Item/ObjectComponents/{part}/{name}00.skin").exists())
+        self.cli("head","source.m3","color.tex","target.m2","stage","Invalid",ok=False)
+        self.assertIn(b"geoset 0",self.cli("armor-sections",skin))
+        command = ("armor-bake","TU","source.m3","color.tex","target.m2",skin,"stage")
+        options = ("--anchors=0,1,2,0,1,2","--sections=0","--sex=M")
+        for fmt, expected in [(0,bytes([1,2,3,200])),(13,bytes([0,0,255,255])),
+                              (14,bytes([0,0,255,119])),(15,bytes([0,0,255,77]))]:
+            image = bytearray(112)
+            write_at(image,0,"8I",0x474658,3,4,4,1,1,1,fmt)
+            color = struct.pack("<HHI",0xf800,0,0)
+            if fmt == 0:
+                # The bottom-right of the source differs from its top-left.
+                data = expected*2 + bytes([4,5,6,7])*2
+                data *= 4
+            elif fmt == 13:
+                data = color
+            elif fmt == 14:
+                data = bytes([0x77])*8 + color
+            else:
+                data = bytes([77,0,0,0,0,0,0,0]) + color
+            (self.root/"color.tex").write_bytes(image + data)
+            self.cli(*command,"Test"+str(fmt),*options)
+            path = self.root/f"stage/Item/TextureComponents/TorsoUpperTexture/Test{fmt}_TU_M.blp"
+            blp = path.read_bytes()
+            self.assertEqual(struct.unpack_from("<II",blp,12),(128,64))
+            pixels = blp[1172:]
+            self.assertEqual(pixels[:4],expected)
+            self.assertEqual(pixels[-4:],bytes(4))
+            if fmt == 0:
+                self.assertEqual(pixels[80*4:81*4],bytes([4,5,6,7]))
+        # Exercise the spatial index with enough source triangles to split a node.
+        source = model_fixture()
+        header = 0x630
+        start = header + 0xd0 + 96 + 12
+        source[start:start] = struct.pack("<3H",0,1,2)*9
+        write_at(source,header+104,"I",33)
+        write_at(source,header+112,"Q",66)
+        write_at(source,header+136,"Q",96+66)
+        write_at(source,start+54,"4I",6,0,27,3)
+        (self.root/"source.m3").write_bytes(source)
+        self.cli(*command,"Bounds","--sections=0","--fit-regions=TU,TL","--reach=1")
+        path = self.root/"stage/Item/TextureComponents/TorsoUpperTexture/Bounds_TU_U.blp"
+        self.assertGreater(sum(path.read_bytes()[1175::4]),0)
+        self.cli(*command,"Bad","--sections=0","--fit-regions=FO",ok=False)
+        self.cli(*command,"Bad","--sections=64","--anchors=0,1,2,0,1,2",ok=False)
+        self.cli(*command,"Bad",*options,"--reach=nan",ok=False)
+        self.cli("armor-bake","FO",*command[2:],"Miss",*options,ok=False)
+        self.assertFalse((self.root/"stage/Item/TextureComponents/FootTexture/Miss_FO_M.blp").exists())
+
     def test_texture_formats_and_invalid_inputs(self):
         for fmt in (0,13,14,15):
             image, small, large = texture_fixture(fmt)

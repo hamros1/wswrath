@@ -1,18 +1,18 @@
 module app;
 
-import binaryio, display, fitting, mesh, mpq, vault, wrath;
+import armor, baking, binaryio, display, fitting, mesh, mpq, vault, wrath;
 import std.algorithm : canFind, all;
 import std.ascii : isAlphaNum;
 import std.conv : to;
 import std.exception : enforce;
 import std.file : mkdir, mkdirRecurse, rmdirRecurse, read, exists, getSize, remove;
-import std.path : buildPath;
+import std.path : buildPath, dirName;
 import std.stdio : writeln, writefln, stderr, File;
 import std.string : split, toLower;
 import std.getopt : getopt, config;
 
 enum help = q"HELP
-wswrath — WildStar to Wrath rigid asset tools
+wswrath — WildStar to Wrath equipment tools
 
   list INDEX [substring]                   list archive paths (case-insensitive)
   extract INDEX ARCHIVE MEMBER NEW_FILE     extract one SHA-1-checked member
@@ -29,6 +29,15 @@ wswrath — WildStar to Wrath rigid asset tools
            [--anchors=S0,S1,S2,D0,D1,D2]   fit one shoulder and export M2, SKIN and BLP
   points MODEL.m3 [mesh-index] | DONOR.m2   list landmark indices and XYZ in Wrath space
   shoulder-display BASE.dbc DONOR_ID NEW_ID LEFT_NAME RIGHT_NAME NEW_FILE.dbc [ICON_NAME]
+  head | shield | offhand MODEL.m3 IMAGE.tex DONOR.m2 STAGING_DIR NAME [fit options]
+                                           head also requires --variant=HuM (race and sex)
+  armor-sections CHARACTER00.skin          list section indices and geoset IDs for baking
+  armor-bake REGION MODEL.m3 IMAGE.tex CHARACTER.m2 CHARACTER00.skin STAGE NAME
+             --sections=N[,N] [--anchors=S0,S1,S2,D0,D1,D2 | --fit-regions=TU,TL]
+             [--mesh=N] [--sex=U] [--reach=0.1]
+  armor-texture REGION IMAGE.tex STAGE NAME [U|M|F]   stage prepared component art
+  armor-display SLOT BASE.dbc DONOR_ID NEW_ID NAME NEW_FILE.dbc [REGION ...] [--icon=NAME]
+  Body regions: AU AL HA TU TL LU LL FO. Use cape for a cloak texture.
 HELP";
 
 Bytes load(string path)
@@ -65,6 +74,15 @@ void saveEquipment(string root, string component, string name, Mesh geo, Bytes t
     saveNew(stem ~ ".blp", tex);
     scope(failure) remove(stem ~ ".blp");
     writefln("%s vertices, %s triangles -> %s", geo.vertices.length, geo.indices.length/3, dir);
+}
+
+size_t[] indexList(string list)
+{
+    size_t[] result;
+    enforce(list is null || list.length, "Empty index list");
+    if (list.length)
+        foreach (entry; list.split(",")) result ~= entry.to!size_t;
+    return result;
 }
 
 void run(string[] args)
@@ -133,24 +151,78 @@ void run(string[] args)
         else points = meshPositions(readMesh(data, args.length == 4 ? args[3].to!size_t : 0, 1));
         foreach (i, p; points) writefln("%s %s %s %s", i, p[0], p[1], p[2]);
         break;
+    case "armor-sections":
+        enforce(args.length == 3, help);
+        listSections(load(args[2]));
+        break;
+    case "armor-display":
+        string iconName;
+        getopt(args, config.caseSensitive, "icon", &iconName);
+        enforce(args.length >= 8, help);
+        checkName(args[6]);
+        if (iconName !is null) checkName(iconName);
+        saveNew(args[7], armorDisplay(load(args[3]), args[2], args[4].to!uint, args[5].to!uint,
+                                      args[6], args[8 .. $], iconName));
+        break;
+    case "armor-texture":
+        enforce(args.length == 6 || args.length == 7, help);
+        checkName(args[5]);
+        auto target = textureFile(args[4], args[5], regionIndex(args[2]), args.length == 7 ? args[6] : "U");
+        auto data = textureToBLP(load(args[3]));
+        mkdirRecurse(dirName(target));
+        saveNew(target, data);
+        break;
+    case "armor-bake":
+        size_t selection = 0;
+        string anchors, sections, fitRegions, sex = "U";
+        double reach = 0.1;
+        getopt(args, config.caseSensitive, "mesh", &selection, "sections", &sections,
+               "anchors", &anchors, "fit-regions", &fitRegions, "sex", &sex, "reach", &reach);
+        enforce(args.length == 9, help);
+        checkName(args[8]);
+        auto index = regionIndex(args[2]);
+        enforce(anchors is null || fitRegions is null, "Choose either landmark or bounds fitting");
+        Region[] bounds;
+        foreach (key; (fitRegions is null ? [args[2]] : fitRegions.split(",")))
+            bounds ~= regions[regionIndex(key)];
+        auto target = textureFile(args[7], args[8], index, sex);
+        auto geo = readMesh(load(args[3]), selection, 1);
+        auto baked = bakeRegion(geo, load(args[4]), load(args[5]), load(args[6]), regions[index],
+                                indexList(anchors), indexList(sections), bounds, reach);
+        mkdirRecurse(dirName(target));
+        saveNew(target, baked);
+        break;
+    case "head":
+    case "shield":
+    case "offhand":
     case "shoulder":
         size_t selection = 0;
         bool mirror;
-        string anchors;
-        getopt(args, config.caseSensitive, "mesh", &selection, "mirror-y", &mirror, "anchors", &anchors);
+        string anchors, variant;
+        getopt(args, config.caseSensitive, "mesh", &selection, "mirror-y", &mirror, "anchors", &anchors,
+               "variant", &variant);
         enforce(args.length == 7, help);
-        checkName(args[6]);
-        size_t[] indices;
-        if (anchors !is null)
+        auto name = args[6];
+        checkName(name);
+        string component;
+        switch (args[1])
         {
-            auto parts = anchors.split(",");
-            enforce(parts.length == 6, "Expected --anchors=S0,S1,S2,D0,D1,D2");
-            foreach (part; parts) indices ~= part.to!size_t;
+        case "head":
+            enforce(variant.length == 3 && (variant[2] == 'M' || variant[2] == 'F') &&
+                    ["Hu","Or","Dw","Ni","Sc","Ta","Gn","Tr","Be","Dr","Go"].canFind(variant[0..2]),
+                    "Choose a stock helmet suffix, e.g. --variant=HuM");
+            name ~= "_" ~ variant;
+            component = "Head";
+            break;
+        case "shield": component = "Shield"; break;
+        case "offhand": component = "Weapon"; break;
+        default: component = "Shoulder"; break;
         }
+        enforce(args[1] == "head" || variant is null, "--variant is for helmets");
         auto geo = readMesh(load(args[2]), selection, 1);
-        auto scale = fitShoulder(geo, referencePositions(load(args[4])), indices, mirror);
-        saveEquipment(args[5], "Shoulder", args[6], geo, textureToBLP(load(args[3])));
-        writefln("%s fit, uniform scale %g", indices.length ? "Landmark" : "Bounds", scale);
+        auto scale = fitRigid(geo, referencePositions(load(args[4])), indexList(anchors), mirror);
+        saveEquipment(args[5], component, name, geo, textureToBLP(load(args[3])));
+        writefln("%s fit, uniform scale %g", anchors.length ? "Landmark" : "Bounds", scale);
         break;
     case "shoulder-display":
         enforce(args.length == 8 || args.length == 9, help);

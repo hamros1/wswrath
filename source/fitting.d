@@ -88,7 +88,7 @@ private Frame frame(const(Vec3)[] points, const(size_t)[] ids)
 
 // Transform in attachment-local space. The first landmark is the pivot, the
 // second fixes scale and direction, and the third fixes roll around that line.
-double fitShoulder(ref Mesh mesh, const(Vec3)[] donor, const(size_t)[] ids, bool mirrorY)
+double fitRigid(ref Mesh mesh, const(Vec3)[] donor, const(size_t)[] ids, bool mirrorY)
 {
     enforce(mesh.vertices.length && donor.length, "Both meshes need vertices");
     enforce(!ids.length || ids.length == 6, "Expected three source and three reference indices");

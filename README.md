@@ -1,6 +1,6 @@
 # WildStar to Wrath
 
-A D command-line toolkit for converting rigid WildStar weapons and shoulders with diffuse textures into a WoW 3.3.5a (build 12340) client patch. The executable reads WildStar PACK indexes and archives, exports M2, SKIN and BLP2 files, adds an equipment display to a copy of the active client DBC, and packages a staging directory as MPQ v0.
+A D command-line toolkit for fitting WildStar equipment and baking armor textures for WoW 3.3.5a (build 12340). The executable reads WildStar PACK indexes and archives, exports M2, SKIN and BLP2 files, adds an equipment display to a copy of the active client DBC, and packages a staging directory as MPQ v0.
 
 ## Build and inspect
 
@@ -61,7 +61,82 @@ bin/wswrath shoulder pauldron.m3 diffuse.tex LShoulder_Leather_A_01.m2 trial LTe
 
 `points` prints zero-based vertex indices and XYZ in Wrath space. Source indices are local to the selected M3 section. Donor indices cover the full M2 vertex array. Reflection preserves vertex numbering, flips normals across the same axis and reverses triangle winding. Export to a fresh name or trial directory when refining a fit. The optional final icon argument to `shoulder-display` works like `display`.
 
-The fit uses the donor mesh as a placement reference. Character collision and animation are outside the solver. Check both shoulders on the intended race and sex combinations in idle and attack poses. Chest and leg armor use a different workflow.
+The fit uses the donor mesh as a placement reference. Character collision and animation are outside the solver. Check both shoulders on the intended race and sex combinations in idle and attack poses. Body armor uses the texture baker below.
+
+## Fit other armor
+
+Choose a donor display from the **same equipment slot** in the effective client DBC. Its geoset choices determine the available garment shape, such as a short cuff, boot, or long robe. Its helmet visibility settings and icon are also inherited. Cloth, leather, mail and plate use the same export commands. The server item supplies the slot and armor class.
+
+| Slot for `armor-display` | Export | Typical painted regions |
+| --- | --- | --- |
+| `head` | Fit a rigid model per race and sex with `head` | Embedded diffuse |
+| `shield`, `offhand` | Fit against a stock shield or held-in-offhand model | Embedded diffuse |
+| `chest`, `shirt` | Bake onto torso and any sleeves | TU TL AU AL |
+| `robe` | Choose a robe donor and include the skirt | TU TL LU LL and sleeves as needed |
+| `tabard` | Ordinary fixed-art tabard donor | TU TL |
+| `waist` / `belt` | Paint the belt band | LU or TL, as on the donor |
+| `legs` | Pants or kilt donor | LU LL |
+| `feet` / `boots` | Boots donor | LL FO |
+| `wrist` / `bracers` | Wrist donor | AL |
+| `hands` / `gloves` | Gloves donor | HA AL |
+| `cloak` / `cape` | Bake the selected character cape section or supply cape-ready art | cape |
+| `neck`, `finger` / `ring`, `trinket`, `relic` | Clone the donor and optionally set the inventory icon | No equipped mesh |
+
+### Helmets, shields and held off-hands
+
+The rigid fit options match `shoulder`. Export each helmet variant against the corresponding donor. All variants share the base display name. For example, these commands build one human male variant using a stock donor and bind it to a new display.
+
+```sh
+bin/wswrath head helm.m3 color.tex Helm_Leather_D_01_HuM.M2 stage TrialHelm --variant=HuM
+mkdir -p stage/DBFilesClient
+bin/wswrath armor-display head base.dbc 1123 990003 TrialHelm stage/DBFilesClient/ItemDisplayInfo.dbc
+```
+
+For all ten playable races, repeat the fit with each of `Hu Or Dw Ni Sc Ta Gn Tr Be Dr` and both `M` and `F`. For example, `--variant=TaF` writes `TrialHelm_TaF.m2` and its matching SKIN and BLP. The tool also accepts the stock goblin prefix `Go`. A package needs a variant for every race and sex intended to wear the helmet. Use three landmarks when a bounds fit puts a brim or visor at the wrong height.
+
+```sh
+bin/wswrath shield shield.m3 color.tex Shield_Rectangle_B_01.m2 stage TrialShield
+bin/wswrath armor-display shield base.dbc 1644 990004 TrialShield shield.dbc
+```
+
+### Bake a body armor texture from an M3
+
+Use a stock Wrath character M2 in its bind pose, its matching highest-detail SKIN, one source armor section and its diffuse TEX. Select the target SKIN **section indices** that the chosen donor displays. For a cloak use the appropriate cape geoset. `armor-sections` lists the indices alongside their geoset IDs. For a first fit, `--sections=0 --fit-regions=TU,TL` sizes and centers the garment against the portion of section zero covered by the two torso regions. Substitute the actual section indices. When omitted, the fit region defaults to the current output region. Use the same fit regions and sections for every piece of a multi-region bake so the source stays aligned across seams.
+
+For a landmark fit, use `points` to identify three corresponding vertices on the garment and character. Pick an origin, a second point to establish scale and direction, and a third off that line. Reuse the same anchors for all regions of a single garment on that character.
+
+```sh
+bin/wswrath armor-sections HumanMale00.skin
+bin/wswrath points chest.m3 0
+bin/wswrath points HumanMale.M2
+
+# Illustrative indices. Select landmarks and sections for your own models.
+anchors=2,18,9,326,501,284
+for region in TU TL; do
+  bin/wswrath armor-bake "$region" chest.m3 diffuse.tex HumanMale.M2 HumanMale00.skin stage TrialChest \
+    --mesh=0 --sections=0 --anchors="$anchors" --sex=M --reach=0.1
+done
+mkdir -p stage/DBFilesClient
+bin/wswrath armor-display chest base.dbc 684 990005 TrialChest stage/DBFilesClient/ItemDisplayInfo.dbc TU TL
+bin/wswrath pack stage patch-A.MPQ
+```
+
+The baker fits the source geometry to the selected region bounds or landmarks, rasterizes the selected character triangles in Wrath UV space, then samples the closest point on the source garment for each destination texel. `--reach` is the maximum transfer distance in Wrath model units. Smaller values can prevent color bleeding between nearby surfaces. Uncovered pixels are transparent. Raw BGRA, BC1/2/3 and JPEG-family TEX inputs use the same conversion path as the texture exporter. Body outputs use the classic 256-unit atlas layout. The character keeps its animated donor silhouette. Projecting a spike onto the body transfers its color and loses its protruding shape.
+
+Body texture stems are shared across races. Use `--sex=U` for one universal texture or export matching `M` and `F` versions using suitable target models. With the example's `M` output, add a female bake or a universal fallback before using the patch for both. Pick a fresh output name or staging directory for a new trial. Cloth layers from several items still follow the client's equipment layering.
+
+### Prepared component art, capes and icons
+
+If artwork already fits the destination UV layout, stage its TEX directly. Use `AU AL HA TU TL LU LL FO` for upper arm, lower arm, hand, upper torso, lower torso, upper leg, lower leg and foot. Set the same regions on `armor-display`. It clears unselected body textures on the cloned row, preserving donor geosets and effects.
+
+```sh
+bin/wswrath armor-texture AL bracer.tex stage TrialBracer U
+bin/wswrath armor-display bracers base.dbc 3597 990006 TrialBracer bracer.dbc AL
+bin/wswrath armor-texture cape cloak.tex stage TrialCape
+bin/wswrath armor-display cloak base.dbc 13963 990007 TrialCape cape.dbc
+```
+
+Capes use a single unsuffixed BLP under `Item/ObjectComponents/Cape`. Pass `--icon=INV_Name` to any `armor-display` command to select a stock icon or one staged with `icon`. To combine items, use each generated DBC as the input for the next command, then place the final DBC at `stage/DBFilesClient/ItemDisplayInfo.dbc` before packing. Set each test server item's `displayid` to its corresponding new ID. Inspect the result on the intended characters in idle, attack and run animations.
 
 ## Inventory icons
 
@@ -81,7 +156,7 @@ bin/wswrath pack stage patch-W.MPQ
 | --- | --- |
 | WildStar archives | v1 PACK, v1 AIDX, v2 AARC. Stored, zlib, and LZMA members. |
 | M3 input | v100. One selected section with local 16-bit triangle indices, float32 or signed fixed-point positions, and half-float UV0. |
-| Geometry | Bakes the source mesh in its stored pose, maps source XYZ to Wrath X/−Z/Y, keeps the source origin as the grip and rebuilds area-weighted normals. |
+| Geometry | Reads the source mesh in its stored pose, maps XYZ to Wrath X/−Z/Y and rebuilds area-weighted normals. Attachment exports can fit against a donor. The body baker transfers diffuse color and alpha in the target UV layout. |
 | TEX input | v3 2D power-of-two BGRA, BC1/BC2/BC3 (DXT1/3/5) and WildStar JPEG-family modes 0–2. The D entropy decoder handles constant channels, per-channel quality and mode 0 chroma subsampling. JPEG inputs are limited to 4096 pixels per side. |
 | Wrath output | MD20 v264, a single SKIN profile, one rigid root bone and one opaque diffuse material. Bones, animations, particles, material layers and normal maps from the source are outside this first version. |
 | BLP2 | Preserves source BGRA or DXT blocks. Full native chains are reordered largest first. Partial native chains export the highest resolution alone. JPEG-family inputs decode to BGRA. When the source has mips, smaller levels are regenerated from the largest image using a box filter. |
@@ -94,11 +169,12 @@ dub build --build=release
 python3 tests/test_cli.py -v
 ```
 
-The integration tests generate original M3, TEX, DBC and archive fixtures. They exercise both position encodings, a nonzero mesh selection, texture mip order, JPEG channel modes and a grayscale ramp checked against libjpeg, malformed inputs, display-ID collisions, all three archive codecs and deterministic MPQ output. Set `SMPQ` to an installed StormLib `smpq` executable to also unpack the generated MPQ and compare every staged file byte for byte. In-game rendering and grip alignment require a client test.
+The integration tests generate original M3, TEX, DBC and archive fixtures. They exercise both position encodings, a nonzero mesh selection, texture mip order, JPEG channel modes and a grayscale ramp checked against libjpeg, malformed inputs, display-ID collisions, all three archive codecs and deterministic MPQ output. Set `SMPQ` to an installed StormLib `smpq` executable to also unpack the generated MPQ and compare every staged file byte for byte. Armor tests cover slot bindings, rigid attachments, skin section selection, landmark and bounds fitting, texture coordinates, transparency, compressed diffuse sampling, and malformed inputs. In-game rendering and animation clearance require a client test.
 
 ## Format references
 
 - [NexusVault WildStar binary templates](https://github.com/MarbleBag/NexusVault-Java/tree/main/docs/binary-templates)
 - [WoW M2](https://wowdev.wiki/M2), [SKIN](https://wowdev.wiki/M2/.skin) and [BLP](https://wowdev.wiki/BLP)
 - [Build-specific ItemDisplayInfo schema](https://github.com/wowdev/WoWDBDefs/blob/master/definitions/ItemDisplayInfo.dbd)
+- [Character component folders and texture lookup](https://corepunch.github.io/open-realm/games/world-of-warcraft/m2-and-character-display/#component-texture-slots)
 - [MPQ format](https://www.zezula.net/en/mpq/mpqformat.html)

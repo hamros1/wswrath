@@ -1,0 +1,86 @@
+module diffuse;
+
+import binaryio;
+import std.math : floor;
+import wrath : textureToBLP;
+
+// Sample mip zero of a BLP created by textureToBLP, including BC1/2/3.
+alias Pixel = ubyte[4]; // BGRA
+struct Diffuse
+{
+    private Bytes data;
+    private uint width, height, blockSize, encoding;
+    private bool raw;
+
+    this(Bytes tex)
+    {
+        auto blp = textureToBLP(tex);
+        width = number!uint(blp, 12);
+        height = number!uint(blp, 16);
+        raw = blp[8] == 3;
+        encoding = blp[10];
+        blockSize = encoding == 0 ? 8 : 16;
+        data = span(blp, number!uint(blp, 20), number!uint(blp, 84));
+    }
+
+    Pixel sample(double u, double v) const
+    {
+        uint x = cast(uint)((u - floor(u)) * width) % width;
+        uint y = cast(uint)((v - floor(v)) * height) % height;
+        if (raw)
+        {
+            size_t i = 4 * (size_t(y) * width + x);
+            return data[i .. i + 4][0 .. 4];
+        }
+        auto b = data[((y / 4) * ((width + 3) / 4) + x / 4) * blockSize .. $];
+        uint p = (y % 4) * 4 + x % 4;
+        auto c = b[blockSize - 8 .. $];
+        uint c0 = number!ushort(c, 0), c1 = number!ushort(c, 2);
+        uint code = (number!uint(c, 4) >> (2 * p)) & 3;
+        bool shortTable = blockSize == 8 && c0 <= c1;
+        Pixel result;
+        foreach (j; 0 .. 3)
+        {
+            uint shift = [0, 5, 11][j], mask = j == 1 ? 63 : 31;
+            uint a = (c0 >> shift) & mask, d = (c1 >> shift) & mask;
+            a = (a * 255 + mask / 2) / mask;
+            d = (d * 255 + mask / 2) / mask;
+            uint value;
+            final switch (code)
+            {
+            case 0: value = a; break;
+            case 1: value = d; break;
+            case 2: value = shortTable ? (a + d) / 2 : (2 * a + d) / 3; break;
+            case 3: value = shortTable ? 0 : (a + 2 * d) / 3; break;
+            }
+            result[j] = cast(ubyte)value;
+        }
+        result[3] = 255;
+        if (blockSize == 8 && shortTable && code == 3) result[3] = 0;
+        if (encoding == 1) result[3] = cast(ubyte)(((b[p / 2] >> (4 * (p % 2))) & 15) * 17);
+        if (encoding == 7)
+        {
+            auto alpha = (number!ulong(b, 0) >> (16 + 3 * p)) & 7;
+            uint a = b[0], d = b[1];
+            if (alpha < 2) result[3] = b[cast(size_t)alpha];
+            else if (a > d) result[3] = cast(ubyte)(((8 - alpha) * a + (alpha - 1) * d) / 7);
+            else if (alpha < 6) result[3] = cast(ubyte)(((6 - alpha) * a + (alpha - 1) * d) / 5);
+            else result[3] = alpha == 7 ? 255 : 0;
+        }
+        return result;
+    }
+}
+
+ubyte[] rawBLP(uint width, uint height, Bytes pixels)
+{
+    auto blp = new ubyte[1172];
+    blp[0 .. 4] = cast(Bytes)"BLP2";
+    put(blp, 4, 1u);
+    blp[8 .. 12] = [3, 8, 2, 0];
+    put(blp, 12, width);
+    put(blp, 16, height);
+    put(blp, 20, 1172u);
+    put(blp, 84, cast(uint)pixels.length);
+    blp ~= pixels;
+    return blp;
+}
