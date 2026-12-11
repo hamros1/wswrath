@@ -88,14 +88,28 @@ struct Diffuse
 
 ubyte[] rawBLP(uint width, uint height, Bytes pixels)
 {
+    import std.algorithm : max;
+    import std.exception : enforce;
+    import texjpg : smaller;
+
+    enforce(width && height && width <= 16384 && height <= 16384 &&
+            !(width & (width - 1)) && !(height & (height - 1)), "Expected power-of-two BLP dimensions");
+    enforce(pixels.length == 4UL * width * height, "Invalid BGRA pixel count");
     auto blp = new ubyte[1172];
     blp[0 .. 4] = cast(Bytes)"BLP2";
     put(blp, 4, 1u);
-    blp[8 .. 12] = [3, 8, 2, 0];
+    blp[8 .. 12] = [3, 8, 2, cast(ubyte)(width > 1 || height > 1)];
     put(blp, 12, width);
     put(blp, 16, height);
-    put(blp, 20, 1172u);
-    put(blp, 84, cast(uint)pixels.length);
-    blp ~= pixels;
+    for (uint level = 0; ; ++level)
+    {
+        put(blp, 20 + 4*level, cast(uint)blp.length);
+        put(blp, 84 + 4*level, cast(uint)pixels.length);
+        blp ~= pixels;
+        if (width == 1 && height == 1) break;
+        pixels = smaller(pixels, width, height);
+        width = max(1u, width / 2);
+        height = max(1u, height / 2);
+    }
     return blp;
 }

@@ -347,7 +347,14 @@ class ExportTests(unittest.TestCase):
             path = self.root/f"stage/Item/TextureComponents/TorsoUpperTexture/Test{fmt}_TU_M.blp"
             blp = path.read_bytes()
             self.assertEqual(struct.unpack_from("<II",blp,12),(128,64))
-            pixels = blp[1172:]
+            self.assertEqual(blp[11], 1)
+            offset = 1172
+            for level in range(8):
+                size = max(1, 128 >> level) * max(1, 64 >> level) * 4
+                self.assertEqual((u32(blp, 20+4*level), u32(blp, 84+4*level)), (offset, size))
+                offset += size
+            self.assertEqual(offset, len(blp))
+            pixels = blp[1172:1172+u32(blp, 84)]
             self.assertEqual(pixels[:4],expected)
             self.assertEqual(pixels[-4:],bytes(4))
             if fmt == 0:
