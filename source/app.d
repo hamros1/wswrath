@@ -18,7 +18,8 @@ wswrath — WildStar to Wrath rigid asset tools
   inspect MODEL.m3 | IMAGE.tex             inspect mesh sections or texture format
   inspect INDEX ARCHIVE MEMBER              inspect an archived M3 or TEX in memory
   texture IMAGE.tex NEW_FILE.blp            convert a supported v3 texture
-  display BASE.dbc DONOR_ID NEW_ID NAME NEW_FILE.dbc
+  icon ICON.tex STAGING_DIR ICON_NAME         write Interface/Icons/ICON_NAME.blp
+  display BASE.dbc DONOR_ID NEW_ID NAME NEW_FILE.dbc [ICON_NAME]
                                            clone a weapon appearance for NAME
   pack STAGING_DIR NEW_FILE.MPQ             package the staged client files
   weapon MODEL.m3 IMAGE.tex NEW_DIR NAME [mesh-index] [scale]
@@ -43,7 +44,7 @@ void saveNew(string path, Bytes data)
 void checkName(string name)
 {
     enforce(name.length > 0 && name.length <= 64 &&
-            name.all!(c => isAlphaNum(c) || c == '_' || c == '-'), "Use an ASCII model name");
+            name.all!(c => isAlphaNum(c) || c == '_' || c == '-'), "Use 1 to 64 ASCII letters, digits, underscores or hyphens");
 }
 
 void run(string[] args)
@@ -79,10 +80,22 @@ void run(string[] args)
         enforce(args.length == 4, help);
         saveNew(args[3], textureToBLP(load(args[2])));
         break;
+    case "icon":
+        enforce(args.length == 5, help);
+        checkName(args[4]);
+        auto input = load(args[2]);
+        enforce(number!uint(input, 8) == number!uint(input, 12), "Use a square inventory icon");
+        auto icon = textureToBLP(input);
+        auto dir = buildPath(args[3], "Interface", "Icons");
+        mkdirRecurse(dir);
+        saveNew(buildPath(dir, args[4] ~ ".blp"), icon);
+        break;
     case "display":
-        enforce(args.length == 7, help);
+        enforce(args.length == 7 || args.length == 8, help);
         checkName(args[5]);
-        saveNew(args[6], addDisplay(load(args[2]), args[3].to!uint, args[4].to!uint, args[5]));
+        auto iconName = args.length == 8 ? args[7] : "";
+        if (args.length == 8) checkName(iconName);
+        saveNew(args[6], addDisplay(load(args[2]), args[3].to!uint, args[4].to!uint, args[5], iconName));
         break;
     case "pack":
         enforce(args.length == 4, help);

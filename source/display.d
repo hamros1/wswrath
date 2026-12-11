@@ -5,7 +5,7 @@ import std.exception : enforce;
 
 // Clone the active client's weapon display, including its icon and effects.
 // Keep the full string table so every existing row retains its string offsets.
-ubyte[] addDisplay(Bytes file, uint donor, uint id, string model)
+ubyte[] addDisplay(Bytes file, uint donor, uint id, string model, string iconName = "")
 {
     enum width = 25 * 4;
     enforce(span(file, 0, 4) == cast(Bytes)"WDBC" && number!uint(file,8) == 25 &&
@@ -29,10 +29,16 @@ ubyte[] addDisplay(Bytes file, uint donor, uint id, string model)
     put(row, 0, id);
     put(row, 4, strings);
     foreach (offset; [8,12,16]) put(row, offset, 0u);
+    auto newStrings = model ~ ".mdx\0";
+    if (iconName.length)
+    {
+        put(row, 20, strings + cast(uint)newStrings.length); // InventoryIcon[0]
+        newStrings ~= iconName ~ '\0';
+    }
     auto result = file[0 .. cast(size_t)stringAt].dup;
     result ~= row;
     result ~= file[cast(size_t)stringAt .. $];
-    result ~= cast(Bytes)(model ~ ".mdx\0");
+    result ~= cast(Bytes)newStrings;
     put(result, 4, count+1);
     put(result, 16, cast(uint)(result.length-stringAt-width));
     return result;

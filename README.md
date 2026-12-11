@@ -30,11 +30,23 @@ bin/wswrath display /path/to/ItemDisplayInfo.dbc 563 990001 TestBlade stage/DBFi
 bin/wswrath pack stage patch-W.MPQ
 ```
 
-The last two `weapon` arguments select the mesh and uniform scale. The model name must match in both commands. The generated DBC record uses the donor's inventory icon and visual effects. The model embeds the path to its own BLP. The `display` command rejects duplicate IDs, including collisions with existing custom appearances.
+The last two `weapon` arguments select the mesh and uniform scale. The model name must match in both commands. The generated DBC record uses the donor's inventory icon by default and keeps its visual effects. The model embeds the path to its own BLP. The `display` command rejects duplicate IDs, including collisions with existing custom appearances.
 
 Place the finished MPQ in a test client's `Data` directory under an available patch name that loads after the DBC it extends. Point a test weapon's server-side `item_template.displayid` at the new display ID. The server-item executable from the preceding project handles custom item entries. The MPQ supplies the artwork. Check the drawn and sheathed model, grip, scale, bag icon, and a weapon-dependent ability in game.
 
 `weapon` creates a fresh staging directory. To package several weapons, export each into its own directory, combine the `Item` trees under a common staging root, and feed the previous DBC output into each subsequent `display` invocation. Include only the final DBC in the archive. File-producing commands require fresh output filenames.
+
+## Inventory icons
+
+Build 12340 reads the bag icon from the primary inventory icon field in the weapon’s `ItemDisplayInfo.dbc` row. To use an existing client icon, append its basename (for example `INV_Sword_08`) to the `display` command. The existing texture is already in the client.
+
+For custom art, prepare a separate square icon TEX. After running `weapon`, use the following commands in place of the `display` and `pack` commands above. Choose a basename unused by the client and other patches. The DBC stores the bare name and the MPQ contains `Interface/Icons/INV_TestBlade.blp`. The exporter keeps the source dimensions. It expects one complete icon per image.
+
+```sh
+bin/wswrath icon bag-icon.tex stage INV_TestBlade
+bin/wswrath display /path/to/ItemDisplayInfo.dbc 563 990001 TestBlade stage/DBFilesClient/ItemDisplayInfo.dbc INV_TestBlade
+bin/wswrath pack stage patch-W.MPQ
+```
 
 ## Supported formats
 
