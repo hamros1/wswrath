@@ -28,16 +28,14 @@ private Bytes donorArray(Bytes file, size_t header, uint stride)
     return span(file, offset, ulong(count)*stride);
 }
 
-WeaponSockets fitWeaponSockets(Bytes file, const Mesh weapon, const(size_t)[] anchors)
+WeaponSockets readWeaponSockets(Bytes file)
 {
-    auto donor = referencePositions(file);
+    enforce(file.length >= 304 && file[0 .. 4] == cast(Bytes)"MD20" && number!uint(file,4) == 264,
+            "Expected a Wrath v264 donor weapon");
     auto records = donorArray(file, recordsHeader, recordSize);
     auto lookup = donorArray(file, lookupHeader, 2);
     auto bones = donorArray(file, 0x2c, 88);
     enforce(records.length && lookup.length, "Donor weapon has no attachment points or lookup");
-    // The CLI always lists custom mesh landmarks first. Here we map in reverse,
-    // from the donor into the final scaled custom mesh, keeping the grip fixed.
-    auto fit = RigidFit(donor, anchors[$/2 .. $], meshPositions(weapon), anchors[0 .. $/2]);
     WeaponSockets sockets;
     sockets.records.length = records.length / recordSize;
     sockets.lookup.length = lookup.length / 2;
@@ -54,7 +52,7 @@ WeaponSockets fitWeaponSockets(Bytes file, const Mesh weapon, const(size_t)[] an
         }
         // Wrath stores the bind-pose point in model coordinates. A bone pivot
         // is the rotation center, not an extra translation to add here.
-        socket.position = fit.position(p);
+        socket.position = p;
     }
     bool hasEnchantPoint;
     foreach (slot, ref entry; sockets.lookup)
@@ -65,6 +63,20 @@ WeaponSockets fitWeaponSockets(Bytes file, const Mesh weapon, const(size_t)[] an
         if (slot < 5) hasEnchantPoint = true;
     }
     enforce(hasEnchantPoint, "Donor has no mapped enchant attachment in slots 0 through 4");
+    return sockets;
+}
+
+RigidFit socketFit(const(Vec3)[] donor, const(Vec3)[] weapon, const(size_t)[] anchors)
+{
+    // CLI landmarks always list the custom mesh first.
+    return RigidFit(donor, anchors[$/2 .. $], weapon, anchors[0 .. $/2]);
+}
+
+WeaponSockets fitWeaponSockets(Bytes file, const Mesh weapon, const(size_t)[] anchors)
+{
+    auto fit = socketFit(referencePositions(file), meshPositions(weapon), anchors);
+    auto sockets = readWeaponSockets(file);
+    foreach (ref socket; sockets.records) socket.position = fit.position(socket.position);
     return sockets;
 }
 

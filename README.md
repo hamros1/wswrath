@@ -15,6 +15,30 @@ bin/wswrath inspect /path/to/ClientData.index /path/to/ClientData.archive 'Art/p
 
 For a TEX member, the same inspector prints its size, mip count, format and JPEG-family flag. For an M3, it prints zero-based mesh numbers, vertex and index counts, material selector numbers and the model's referenced texture paths. Choose the visible mesh and its diffuse texture. A slash or backslash is accepted in archive member paths. Archive reading uses a read-only mapping and decompresses one selected member. The member's digest must match the archive key.
 
+## Weapon fitting viewer
+
+The Linux desktop viewer uses GTK 3 and Cairo. Build it alongside the CLI. The default DUB configuration builds `bin/wswrath` and the viewer configuration builds `bin/wswrath-viewer`. Both use the same D landmark transform and donor attachment lookup.
+
+```sh
+dub build --build=release
+dub build --config=viewer --build=release
+bin/wswrath-viewer
+```
+
+Open the custom weapon in the left pane and the donor in the right pane. Use extracted files. The left pane accepts a WildStar M3 or an exported Wrath M2. Each M2 requires its matching `00.skin` alongside it. The donor also needs mapped enchant attachment points. The mesh selector uses the same zero-based M3 section indices as the CLI. Choose **Texture…** to preview a diffuse TEX or BGRA/BC1/BC2/BC3 BLP2. For a staged M2, the viewer automatically reads its same-name BLP when present. Geometry without a texture uses shaded color.
+
+1. Click the hilt on each weapon, then the tip, then a point on the same side of each guard. The white ring highlights the nearest corner of the visible triangle under the pointer. Right-drag to orbit, middle-drag to pan, and scroll to zoom each view independently.
+2. Watch the numbered gold markers. The right pane shows the donor's original enchant slots. The left starts with a bounds fit and switches to the landmark fit after all six picks. Enable **Donor overlay** to draw the fitted donor wireframe on the custom weapon. Select any landmark button to change that pair. An invalid fit gives a message so you can correct it.
+3. Click **Copy CLI fit** and paste the arguments after the model name in `wswrath weapon MODEL.m3 IMAGE.tex NEW_DIR NAME`. For an M3, the copied arguments include the selected section and scale. For a staged M2, use the original M3 section and scale from that export, then append the copied donor and anchor options.
+
+You can also open a pair directly, specify a texture, or restore a set of picks with `--anchors=S0,S1,S2,D0,D1,D2`.
+
+```sh
+bin/wswrath-viewer weapon.m3 Sword_2H_Claymore_A_01.m2 --mesh=0 --scale=1 --texture=diffuse.tex
+```
+
+The viewer shows bind-pose geometry and socket placement. Use the Wrath client to check animated enchant particles and the equipped weapon in motion.
+
 ## Export and package a weapon
 
 The paths and numeric IDs below are examples. Substitute the two archive paths you found above, an existing weapon donor display in your active DBC, and an unused display ID. For a layered client, export the effective build-12340 `DBFilesClient/ItemDisplayInfo.dbc` from its MPQs, including any previously installed custom appearances.
@@ -184,6 +208,8 @@ python3 tests/test_cli.py -v
 ```
 
 The integration tests generate original M3, TEX, DBC and archive fixtures. They exercise both position encodings, a nonzero mesh selection, texture mip order, JPEG channel modes and a grayscale ramp checked against libjpeg, malformed inputs, display-ID collisions, all three archive codecs and deterministic MPQ output. Set `SMPQ` to an installed StormLib `smpq` executable to also unpack the generated MPQ and compare every staged file byte for byte. Armor tests cover slot bindings, rigid attachments, skin section selection, landmark and bounds fitting, texture coordinates, transparency, compressed diffuse sampling, and malformed inputs. In-game rendering and animation clearance require a client test.
+
+The Linux viewer integration test launches a private X server, picks vertices in both panes, checks that the visible markers move, copies the fit and verifies the socket positions in the CLI export. Build both configurations first, then run `python3 tests/test_viewer.py -v` with Xvfb, xclip, Pillow and python-xlib installed. Set `XVFB` to an alternate Xvfb executable if needed.
 
 ## Format references
 

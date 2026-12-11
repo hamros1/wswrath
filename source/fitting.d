@@ -6,6 +6,12 @@ import std.algorithm : max, min, swap;
 import std.exception : enforce;
 import std.math : isFinite, sqrt;
 
+Bytes skinArray(Bytes skin, uint offset, uint stride)
+{
+    enforce(span(skin, 0, 4) == cast(Bytes)"SKIN", "Expected a Wrath SKIN file");
+    return span(skin, number!uint(skin, offset + 4), ulong(number!uint(skin, offset)) * stride);
+}
+
 Vec3[] referencePositions(Bytes file)
 {
     enforce(file.length >= 304 && file[0 .. 4] == cast(Bytes)"MD20" &&

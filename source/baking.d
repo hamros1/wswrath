@@ -126,12 +126,6 @@ private class Branch
     }
 }
 
-private Bytes skinArray(Bytes skin, uint offset, uint stride)
-{
-    enforce(span(skin, 0, 4) == cast(Bytes)"SKIN", "Expected a Wrath SKIN file");
-    return span(skin, number!uint(skin, offset + 4), ulong(number!uint(skin, offset)) * stride);
-}
-
 void listSections(Bytes skin)
 {
     import std.stdio : writefln;

@@ -58,6 +58,11 @@ private Geometry geometry(Bytes file)
     return g;
 }
 
+size_t sectionCount(Bytes file)
+{
+    return geometry(file).sections.length / 112;
+}
+
 void describeMesh(Bytes file)
 {
     import std.stdio : writefln;

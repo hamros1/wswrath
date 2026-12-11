@@ -14,13 +14,28 @@ struct Diffuse
 
     this(Bytes tex)
     {
-        auto blp = textureToBLP(tex);
-        width = number!uint(blp, 12);
-        height = number!uint(blp, 16);
-        raw = blp[8] == 3;
-        encoding = blp[10];
-        blockSize = encoding == 0 ? 8 : 16;
-        data = span(blp, number!uint(blp, 20), number!uint(blp, 84));
+        this = fromBLP(textureToBLP(tex));
+    }
+
+    static Diffuse fromBLP(Bytes blp)
+    {
+        import std.exception : enforce;
+        enforce(blp.length >= 148 && blp[0 .. 4] == cast(Bytes)"BLP2", "Expected a BLP2 texture");
+        Diffuse result;
+        result.width = number!uint(blp, 12);
+        result.height = number!uint(blp, 16);
+        result.raw = blp[8] == 3;
+        result.encoding = blp[10];
+        result.blockSize = result.encoding == 0 ? 8 : 16;
+        result.data = span(blp, number!uint(blp, 20), number!uint(blp, 84));
+        enforce(result.width && result.height && result.width <= 16384 && result.height <= 16384,
+                "Invalid BLP dimensions");
+        enforce(result.raw || (blp[8] == 2 && (result.encoding == 0 || result.encoding == 1 || result.encoding == 7)),
+                "Viewer supports BGRA and BC1/2/3 BLP2 textures");
+        ulong bytes = result.raw ? 4UL*result.width*result.height :
+            ulong((result.width+3)/4)*((result.height+3)/4)*result.blockSize;
+        enforce(result.data.length == bytes, "Invalid BLP top mip size");
+        return result;
     }
 
     Pixel sample(double u, double v) const

@@ -3,5 +3,31 @@
     "description": "WildStar equipment fitting and texture baking for WoW build 12340",
     "targetType": "executable",
     "targetName": "wswrath",
-    "targetPath": "bin"
+    "targetPath": "bin",
+    "configurations": [
+        {
+            "name": "cli",
+            "sourcePaths": [
+                "source"
+            ]
+        },
+        {
+            "name": "viewer",
+            "targetName": "wswrath-viewer",
+            "sourcePaths": [
+                "source",
+                "viewer"
+            ],
+            "excludedSourceFiles": [
+                "source/app.d"
+            ],
+            "libs-linux": [
+                ":libgtk-3.so.0",
+                ":libgdk-3.so.0",
+                ":libgobject-2.0.so.0",
+                ":libglib-2.0.so.0",
+                ":libcairo.so.2"
+            ]
+        }
+    ]
 }
